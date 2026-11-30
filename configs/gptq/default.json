@@ -1,0 +1,14 @@
+{
+  "method": "gptq",
+  "weight_bits": 4,
+  "activation_bits": 32,
+  "ptq_group_size": 128,
+  "gptq_damp": 0.01,
+  "traj_num": 16,
+  "seed": 1,
+  "random_calibration": "n",
+  "final_time": 10,
+  "time_back": 0,
+  "batch_size": 32,
+  "num_workers": 0
+}

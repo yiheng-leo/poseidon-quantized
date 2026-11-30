@@ -19,7 +19,7 @@ import time
 
 METHODS = (
     "fp", "uniform", "dynamic", "static", "sbpq", "ppq", "ppq-layerwise",
-    "sapq", "sapq-block", "sapq-layerwise", "sapq-network", "brecq", "repq", "ptq4vit",
+    "sapq", "sapq-block", "sapq-layerwise", "sapq-network", "brecq", "repq", "ptq4vit", "gptq", "awq",
 )
 PROBABILISTIC_METHODS = {"sbpq", "ppq", "ppq-layerwise", "sapq", "sapq-block", "sapq-layerwise", "sapq-network"}
 METHOD_MODULES = {
@@ -29,6 +29,7 @@ METHOD_MODULES = {
     "sapq": "SAPQ.quantize", "sapq-block": "SAPQ.quantize",
     "sapq-layerwise": "SAPQ.quantize", "sapq-network": "SAPQ.quantize",
     "brecq": "BRECQ.quantize", "repq": "RepQ.quantize", "ptq4vit": "PTQ4ViT.quantize",
+    "gptq": "quantization.poseidon_ptq", "awq": "quantization.poseidon_ptq",
 }
 VARIANTS = {
     "sbpq": {"global": "sbpq"},
@@ -102,6 +103,14 @@ def build_parser(default_method=None, defaults=None, *, family=None):
     parser.add_argument("--reconstruction_lr", type=float, default=1e-3)
     parser.add_argument("--ptq_candidates", type=int, default=100)
     parser.add_argument("--ptq_search_rounds", type=int, default=3)
+    parser.add_argument("--ptq_group_size", type=int, default=argparse.SUPPRESS,
+                        help="GPTQ/AWQ input columns per group (default: 128).")
+    parser.add_argument("--gptq_damp", type=float, default=argparse.SUPPRESS,
+                        help="GPTQ Hessian damping fraction (default: 0.01).")
+    parser.add_argument("--gptq_act_order", action="store_true", default=argparse.SUPPRESS,
+                        help="Quantize GPTQ columns in descending Hessian diagonal order.")
+    parser.add_argument("--awq_calibration_rows", type=int, default=argparse.SUPPRESS,
+                        help="Maximum activation rows per Linear for AWQ search (default: 512).")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--keep_work_dir", action="store_true",
                         help="Keep this run's temporary calibration/reconstruction caches.")
@@ -173,7 +182,24 @@ def validate_args(args):
         raise ValueError("RepQ requires activation_bits < 32")
     if args.method == "brecq" and (args.activation_bits != 32 or args.weight_bits > 8):
         raise ValueError("BRECQ supports weight_bits=2..8 and activation_bits=32")
-    if args.model_path is None and args.method == "sbpq":
+    if args.method in {"gptq", "awq"}:
+        if args.model_type != "poseidon" or args.activation_bits != 32 or args.weight_bits > 8:
+            raise ValueError("GPTQ/AWQ support Poseidon with weight_bits=2..8 and activation_bits=32")
+        if args.DEV.split(":", 1)[0] not in {"cpu", "cuda"}:
+            raise ValueError("GPTQ/AWQ support CPU and CUDA")
+        args.ptq_group_size = getattr(args, "ptq_group_size", 128)
+        if args.ptq_group_size < 1:
+            raise ValueError("--ptq_group_size must be positive")
+    if args.method == "gptq":
+        args.gptq_damp = getattr(args, "gptq_damp", 0.01)
+        args.gptq_act_order = getattr(args, "gptq_act_order", False)
+        if args.gptq_damp <= 0:
+            raise ValueError("--gptq_damp must be positive")
+    if args.method == "awq":
+        args.awq_calibration_rows = getattr(args, "awq_calibration_rows", 512)
+        if args.awq_calibration_rows < 1:
+            raise ValueError("--awq_calibration_rows must be positive")
+    if args.model_path is None and args.method in {"sbpq", "gptq", "awq"}:
         args.model_path = str(Path("models/poseidon") / args.dataset)
     if args.model_path is None:
         args.model_path = str(Path("checkpoints") / args.model_name / args.use_phyloss

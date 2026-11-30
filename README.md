@@ -19,6 +19,7 @@ SBPQ 已内置 SafeSVD 使用的 VICON 模型、校准和评估实现：`python 
 | BRECQ | `python -m BRECQ.brecq` |
 | RepQ | `python -m RepQ.repq` |
 | PTQ4ViT | `python -m PTQ4ViT.ptq4vit` |
+| GPTQ / AWQ | `python -m quantization.quantize --method gptq` / `awq`（[Poseidon weight-only 配方](docs/poseidon_gptq_awq.md)） |
 
 在仓库根目录执行；显式命令行参数覆盖 JSON 配置。新入口使用 CLI/JSON 设置 SBPQ，不读取旧的 `SBPQ_*` 实验环境变量。
 

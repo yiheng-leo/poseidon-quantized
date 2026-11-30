@@ -11,14 +11,14 @@ from pathlib import Path
 import re
 
 
-POSEIDON_METHODS = frozenset({"uniform", "sbpq", "brecq", "ppq", "ppq-layerwise"})
+POSEIDON_METHODS = frozenset({"uniform", "sbpq", "brecq", "ppq", "ppq-layerwise", "gptq", "awq"})
 DATASET_LABELS = {
     "fluids.incompressible.PiecewiseConstants": "NS-PwC",
     "fluids.compressible.RichtmyerMeshkov": "CE-RM",
     "wave.Gaussians": "Wave-Gauss",
 }
 _COMPACT_NAME = re.compile(
-    r"(?:uniform|sbpq|brecq|ppq(?:-layerwise)?)-traj\d+-ft\d+"
+    r"(?:uniform|sbpq|brecq|gptq|awq|ppq(?:-layerwise)?)-traj\d+-ft\d+"
     r"-bit\d+(?:\.\d+)?-(?:default|seed-?\d+)\Z"
 )
 

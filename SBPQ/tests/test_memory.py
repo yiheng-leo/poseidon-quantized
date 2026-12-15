@@ -37,7 +37,8 @@ def data(model, count=2):
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
     not torch.cuda.is_available(), reason="CUDA unavailable"))])
-def test_replay_matches_stacked_loss_gradients_adam_and_rng(device):
+@pytest.mark.parametrize("sobolev_derivative_weights", [(), (1.0,)])
+def test_replay_matches_stacked_loss_gradients_adam_and_rng(device, sobolev_derivative_weights):
     torch.manual_seed(12)
     template = Model().double().to(device)
     batch = data(template)
@@ -57,7 +58,8 @@ def test_replay_matches_stacked_loss_gradients_adam_and_rng(device):
         for _ in range(3):
             optimizer.zero_grad(set_to_none=True)
             value = likelihood(model, {"linear": step}, [batch], [target], 0,
-                               num_mc_samples=5, eta=1e-6, device=device, memory_efficient=replay)
+                               num_mc_samples=5, eta=1e-6, device=device, memory_efficient=replay,
+                               sobolev_derivative_weights=sobolev_derivative_weights)
             prior = compute_layer_beta_prior(step, torch.ones_like(step), step.new_tensor(4.),
                                              step.new_tensor(6.), 1., 16.)
             state = torch.get_rng_state()

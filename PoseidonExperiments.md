@@ -378,6 +378,22 @@ PPQ 中断 checkpoint 的 `phase=optimization`，更新数与完整层数一致�
 
 登记与启动核验记录：`logs/poseidon/queues/sbpq-led-v2-20261119/audits/20261120-gamma-extension-registration.json`、`20261120-gamma-extension-startup.json`。实际完整命令、源码与脚本指纹、主机、GPU UUID 和 PID 均已落盘。
 
+### 5.5 2026-11-24：NS-PwC PPQ 初始位宽对照
+
+16:27（北京时间）在 UCL 启动三组量化。每组使用 PPQ layerwise，`target_bits=B`、`init_bits=B`，训练 seed 1 和固定前 16 条校准轨迹。采用 Isambard 的 `init_bits=8` 低位宽扫描配方，校准 ft10、batch 32、MC10、每层 5 epochs、学习率 `9.1e-4`、`eta=1e-6`、`percentile=1e-4`、激活 32-bit。预检核对 1,056 个校准样本、33 个 batch，以及各配对的有效训练配置。
+
+| 目标 bits | 新 `init_bits` | 首轮 gamma（运行顺序） | UCL GPU0／tmux | Isambard `init_bits=8` 历史参照 |
+| ---: | ---: | --- | --- | --- |
+| 2 | 2 | `1e-2`、`1e-3` | shark／`poseidon-nspwc-ppq-init2` | 未命中，最低 2.397462801 bits（`gamma=1e6`） |
+| 3 | 3 | `2.3656939e-3`、`7.5e-4` | canada／`poseidon-nspwc-ppq-init3` | 2.935657507 bits（`gamma=2.3656939e-3`） |
+| 4 | 4 | `3.3782515e-4`、`1e-4` | ruddy／`poseidon-nspwc-ppq-init4` | 3.949470538 bits（`gamma=3.3782515e-4`） |
+
+每组两点完成后按 `[B − 0.1, B]` 选参。若尚未命中，最多加 5 个候选。选定 gamma 后，用同一张 UCL GPU 和同一 gamma 补跑 `init_bits=8`，用于核对初始化对最终位宽的影响。若扫描结束仍未命中，选择实际位宽最接近目标的点做配对，并在汇总中标记未达标。
+
+UCL 旧的 `init_bits=8` 扫描采用 batch 2。已核对共享目录内没有同批量的低位宽对照，因此 UCL 配对结果使用本轮新跑的 batch 32 模型；Isambard 数据点作为历史参照。
+
+模型输出在 `quantization_artifacts/NS-PwC/sbpq-led-v2/tuning/ppq-init-target-v1/`。候选日志在 `logs/poseidon/NS-PwC/sbpq-led-v2/tuning/ppq-init-target-v1/`。队列 `logs/poseidon/queues/ppq-init-target-v1/` 中的 `worker-bit<B>.json` 提供运行状态，`comparison-bit<B>.json` 记录最终配对位宽和差值。
+
 ## 6. 历史 default 实验进度（训练 seed42）
 
 以下为旧协议的固定校准结果，全部保留训练 `seed=42` 的真实设置及原路径。它们不能替代 v2 的训练 seed1/default，也不能替代随机校准 seed42。

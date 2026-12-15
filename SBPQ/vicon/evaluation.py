@@ -17,6 +17,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from evaluation.reporting import build_results, final_average_weight_bits
+from evaluation.weight_bits import FIXED_GRID_METHODS, average_fixed_grid_bits
 from quantization.artifacts import load_quantized_artifact
 from quantization.checkpoints import atomic_json
 from quantization.common import move_to_device, resolve_device
@@ -108,6 +109,9 @@ def run(args):
             model = load_compressed_state(load_model(model_args, device), path).to(device).eval()
         compressed = evaluate_model(model, batches, cfg, device)
     average_bits = final_average_weight_bits(artifact_metadata) if args.model_path else 32.0
+    if average_bits is None and artifact_metadata.get("quantization", {}).get("method") in FIXED_GRID_METHODS:
+        reference = load_model(model_args, "cpu")
+        average_bits = average_fixed_grid_bits(artifact_metadata, args.model_path, reference_model=reference)
     return {
         "avg_weight_bits": average_bits,
         "metrics": {

@@ -10,7 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from run_ppq_nspwc_bit8_gamma import prune_completed_caches
+if __package__:
+    from .run_ppq_nspwc_bit8_gamma import prune_completed_caches
+else:
+    from run_ppq_nspwc_bit8_gamma import prune_completed_caches
 
 
 DATASET = "fluids.incompressible.PiecewiseConstants"

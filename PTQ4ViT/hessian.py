@@ -10,6 +10,10 @@ def _cache_ptq_layer(model, name, layer, calibration, directory, device):
     paths, captured, gelu_outputs = [], [], set()
     post_gelu = []
     handles = []
+    parent, _, member = name.rpartition(".")
+    transformer = model.get_submodule(parent) if parent else model
+    uses_functional_gelu = (member == "linear2" and isinstance(transformer, torch.nn.TransformerEncoderLayer)
+                            and transformer.activation is torch.nn.functional.gelu)
 
     def mark_gelu(module, inputs, output):
         if torch.is_tensor(output):
@@ -35,6 +39,10 @@ def _cache_ptq_layer(model, name, layer, calibration, directory, device):
             gelu_outputs.clear()
             prediction = forward_model(model, batch, device)
             labels = batch["labels"].to(prediction)
+            if "min_ex" in batch:
+                from SBPQ.vicon.sobolev import query_fields, valid_mask
+
+                labels = query_fields(labels, batch) * valid_mask(batch).to(prediction)
             if prediction.shape != labels.shape:
                 raise ValueError("PTQ4ViT calibration labels and predictions must have identical shapes")
             # Sum over samples gives each observation the same weight even when
@@ -58,4 +66,4 @@ def _cache_ptq_layer(model, name, layer, calibration, directory, device):
             parameter.requires_grad_(enabled)
     if not paths:
         raise ValueError(f"Calibration did not execute selected layer {name}")
-    return paths, bool(post_gelu) and all(post_gelu)
+    return paths, uses_functional_gelu or (bool(post_gelu) and all(post_gelu))

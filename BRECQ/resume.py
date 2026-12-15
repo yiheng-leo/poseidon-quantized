@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from functools import partial
 from pathlib import Path
 import shutil
 
@@ -70,6 +71,7 @@ def run(model, layers, calibration_loader, args, weight_bits, activation_bits, d
     identity = training_identity(model, calibration.digest, args, device=device, model_digest=model_digest)
     saved = load_resume(args)
     validate_checkpoint(saved, identity)
+    vicon = getattr(args, 'model_type', 'poseidon') == 'vicon'
     with phase('model_wrapping'):
         original = copy.deepcopy(model)
         weight_parameters = {'n_bits': weight_bits, 'channel_wise': True, 'scale_method': 'mse'}
@@ -83,10 +85,15 @@ def run(model, layers, calibration_loader, args, weight_bits, activation_bits, d
             blocks = [(name, module) for name, module in qnn.model.named_modules()
                       if isinstance(module, block_types)]
         else:
+            if vicon:
+                from SBPQ.vicon.blocks import build_block_mapping
+
+                vicon_blocks = build_block_mapping(model)[0]
+            block_names = list(model.quantization_blocks()) if hasattr(model, "quantization_blocks") else []
             for name, layer in layers.items():
                 model = _replace(model, name, QuantModule(layer, weight_parameters, activation_parameters))
             qnn = _QuantStateModel(model).to(device).eval()
-            blocks = []
+            blocks = [(name, model.get_submodule(name)) for name in (vicon_blocks if vicon else block_names)]
         modules = {name: module for name, module in qnn.model.named_modules() if isinstance(module, QuantModule)}
         if not modules:
             raise ValueError('BRECQ found no quantizable operations')
@@ -106,6 +113,8 @@ def run(model, layers, calibration_loader, args, weight_bits, activation_bits, d
         save_checkpoint(state, checkpoint_path)
     if not saved:
         persist()
+    initialize_scales = (partial(_initialize_brecq_weight_quantizer, batch_ranges=True) if vicon or getattr(args, "model_type", "") == "mpp"
+                         else _initialize_brecq_weight_quantizer)
     with phase('scale_initialization'):
         restore_quantizers(modules, state['scales'])
         if saved and state['phase'] == 'initialization':
@@ -114,7 +123,7 @@ def run(model, layers, calibration_loader, args, weight_bits, activation_bits, d
             if index < state['initialized_layers']:
                 continue
             with torch.no_grad():
-                _initialize_brecq_weight_quantizer(module)
+                initialize_scales(module)
             state['scales'].update(quantizer_states({name: module}))
             state['initialized_layers'] = index + 1
             counter('weight_scales_initialized')
@@ -189,7 +198,7 @@ def run(model, layers, calibration_loader, args, weight_bits, activation_bits, d
                                     'rounding_alpha': cpu_tree(getattr(quantizer, 'alpha', None))}
         qnn.set_quant_state(True, False)
         example = next(iter(calibration))
-        expected = forward_model(qnn, example, device)
+        expected = qnn(**example) if 'min_ex' in example else forward_model(qnn, example, device)
         actual = forward_model(original.eval(), example, device)
         difference = (expected - actual).abs().amax()
         if not torch.allclose(expected, actual, atol=1e-6, rtol=1e-5):

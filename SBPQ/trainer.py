@@ -24,6 +24,8 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+import json
+import os
 import warnings
 
 import torch
@@ -151,6 +153,7 @@ class SBPQTrainer:
         channel_weights: Mapping[str, torch.Tensor] | None = None,
         device: str | torch.device = "cuda",
         likelihood_factory=None,
+        likelihood_options=None,
     ) -> None:
         """
         Initialize the SBPQ trainer.
@@ -293,6 +296,9 @@ class SBPQTrainer:
         self.likelihood_scale = float(
             likelihood_scale
         )
+        self.gradient_probe_steps = {
+            int(step) for step in os.environ.get("SBPQ_GRADIENT_PROBE_STEPS", "").split(",") if step
+        }
 
         self.prior_scale = float(
             prior_scale
@@ -371,6 +377,7 @@ class SBPQTrainer:
             num_mc_samples=num_mc_samples,
             eta=eta,
             device=self.device,
+            **(likelihood_options or {}),
         )
 
         # -----------------------------------------------------
@@ -412,6 +419,8 @@ class SBPQTrainer:
             "beta_boundary_epsilon": beta_boundary_epsilon, "beta_reduction": beta_reduction,
             "channel_weights": fingerprint(self.channel_weights),
         }
+        if likelihood_options:
+            self.training_signature["likelihood_options"] = dict(likelihood_options)
         if likelihood_factory.__module__ != "SBPQ.poseidon.likelihood":
             self.training_signature["likelihood_implementation"] = (
                 f"{likelihood_factory.__module__}.{likelihood_factory.__qualname__}"
@@ -522,6 +531,25 @@ class SBPQTrainer:
                 f"{total_loss.item()}."
             )
 
+        step = len(self.history) + 1
+        probe = {}
+        if step in self.gradient_probe_steps:
+            params = tuple(self.step_size_module.parameters())
+            like = torch.autograd.grad(self.likelihood_scale * likelihood_loss, params, retain_graph=True,
+                                       allow_unused=True, materialize_grads=True)
+            prior = torch.autograd.grad(beta_prior_loss, params, retain_graph=True,
+                                        allow_unused=True, materialize_grads=True)
+            like_vector = torch.cat([g.detach().reshape(-1) for g in like]).double()
+            prior_vector = torch.cat([g.detach().reshape(-1) for g in prior]).double()
+            like_norm = like_vector.norm().item()
+            prior_norm = prior_vector.norm().item()
+            probe = {
+                "likelihood_grad_norm": like_norm, "prior_grad_norm": prior_norm,
+                "grad_cosine": (like_vector.dot(prior_vector).item() / (like_norm * prior_norm)
+                                if like_norm and prior_norm else None),
+            }
+            print("SBPQ_GRADIENT_PROBE", json.dumps({"step": step, "batch": batch_index, **probe}), flush=True)
+            del like, prior, like_vector, prior_vector
         total_loss.backward()
 
         if self.gradient_clip_norm is not None:
@@ -542,6 +570,7 @@ class SBPQTrainer:
         )
 
         result = {
+            **probe,
             "batch_index": float(batch_index),
             "total_loss": float(
                 total_loss.detach().cpu().item()
@@ -573,6 +602,7 @@ class SBPQTrainer:
         checkpoint_path: str | Path | None = None,
         save_every: int = 100,
         checkpoint_metadata: dict | None = None,
+        snapshot_observer=None,
     ) -> list[dict[str, float]]:
         """
         Run SBPQ step-size optimization.
@@ -608,6 +638,9 @@ class SBPQTrainer:
         print(f"[INFO] Completed steps={start_step}; target total steps={number_of_steps}.")
         if checkpoint_path is not None:
             self.save(checkpoint_path, checkpoint_metadata)
+        if snapshot_observer is not None:
+            snapshot_observer(start_step, self.calculate_average_bitwidth(parameter_weighted=True),
+                              self.get_step_sizes())
 
         for step_index in range(start_step, number_of_steps):
             batch_index = (
@@ -617,6 +650,8 @@ class SBPQTrainer:
             result = self.train_step(
                 batch_index=batch_index,
             )
+            if snapshot_observer is not None:
+                snapshot_observer(step_index + 1, result["average_bits"], self.get_step_sizes())
             from quantization.costs import counter
             counter('optimization_updates')
             if hasattr(self.frozen_batches, 'batch_sizes'):
@@ -863,11 +898,14 @@ class SBPQTrainer:
 
         signature = checkpoint.get("training_signature")
         if load_optimizer and signature is not None:
-            differences = [key for key in self.training_signature
-                           if signature.get(key) != self.training_signature[key]]
+            checked = self.training_signature.keys() | {"likelihood_options"}
+            differences = sorted(key for key in checked
+                                 if signature.get(key) != self.training_signature.get(key))
             if differences:
                 raise ValueError(f"Resume training inputs/settings differ: {differences}")
         elif load_optimizer:
+            if "likelihood_options" in self.training_signature:
+                raise ValueError("Resume requires a checkpoint with matching MC likelihood options")
             for key in ("initial_bits", "minimum_bits", "maximum_bits", "learning_rate",
                         "likelihood_scale", "prior_scale", "layer_to_block"):
                 if key in checkpoint and checkpoint[key] != getattr(self, key):

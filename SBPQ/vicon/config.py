@@ -4,8 +4,8 @@ from pathlib import Path
 
 
 def validate_args(args):
-    if args.method != "sbpq":
-        raise ValueError("--model vicon currently supports --method sbpq")
+    if getattr(args, "origin", False):
+        raise ValueError("The legacy SAPQ origin entry point is specific to Poseidon")
     if args.calibration_num < args.batch_size or args.calibration_seed < 0:
         raise ValueError("VICON requires calibration_num >= batch_size and nonnegative calibration_seed")
     if not isinstance(args.config_override, list) or not all(isinstance(item, str) for item in args.config_override):

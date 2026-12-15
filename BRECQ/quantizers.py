@@ -314,10 +314,40 @@ class AdaRoundQuantizer(nn.Module):
         else:
             raise NotImplementedError
 
-def _initialize_brecq_weight_quantizer(module):
+def _batched_mse_scales(weight, quantizer):
+    """Evaluate the vendor's 80 range candidates together on wide Linear layers."""
+    rows = weight.flatten(1)
+    factors = rows.new_tensor([1.0 - i * 0.01 for i in range(80)]).view(-1, 1, 1)
+    scales, zeros = [], []
+    channels_per_chunk = max(1, (1 << 21) // (len(factors) * rows.shape[1]))
+    for block in rows.split(channels_per_chunk):
+        low = block.amin(1, keepdim=True)
+        high = block.amax(1, keepdim=True)
+        constant = high == low
+        minimum = factors * low
+        maximum = factors * high
+        delta = torch.where(constant, low.abs().clamp_min(1e-8),
+                            (maximum - minimum) / (quantizer.n_levels - 1))
+        zero = (-minimum / delta).round()
+        quantized = (torch.clamp((block / delta).round() + zero, 0, quantizer.n_levels - 1) - zero) * delta
+        best = (block - quantized).abs().pow(2.4).mean(-1).argmin(0)
+        idx = torch.arange(len(block), device=rows.device)
+        scales.append(delta[best, idx, 0])
+        zeros.append(torch.where(constant[:, 0], (low[:, 0] < 0) * (quantizer.n_levels - 1),
+                                zero[best, idx, 0]))
+    return torch.cat(scales), torch.cat(zeros)
+
+
+def _initialize_brecq_weight_quantizer(module, *, batch_ranges=False):
     """Use vendor MSE scale search, handling constant channels explicitly."""
     quantizer = module.weight_quantizer
     weight = module.weight.detach()
+    if batch_ranges:
+        scales, zeros = _batched_mse_scales(weight, quantizer)
+        shape = [weight.shape[0]] + [1] * (weight.ndim - 1)
+        quantizer.delta, quantizer.zero_point = scales.reshape(shape), zeros.reshape(shape)
+        quantizer.inited = True
+        return
     flattened = weight.reshape(weight.shape[0], -1)
     constant = flattened.amax(1) == flattened.amin(1)
     if not constant.any():

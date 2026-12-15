@@ -10,6 +10,8 @@ import torch
 from SBPQ.resume import atomic_save, fingerprint, rng_state, restore_rng
 
 RESUMABLE = {'sbpq', 'brecq', 'ppq', 'ppq-layerwise'}
+VICON_FORWARD_SOURCES = ('SBPQ/vicon/model_utils.py', 'SBPQ/vicon/models.py',
+                         'SBPQ/vicon/attention.py', 'SBPQ/vicon/sobolev.py')
 
 
 def cpu_tree(value):
@@ -83,9 +85,14 @@ def file_sha256(path):
 def training_identity(model, calibration_digest, args, *, layers=None, device="cpu", model_digest=None):
     from .experiments import effective_settings
     root = Path(__file__).resolve().parents[1]
-    files = ['scOT/model.py', 'quantization/common.py']
-    files += (['BRECQ/quantizers.py', 'BRECQ/reconstruction.py', 'BRECQ/poseidon.py', 'BRECQ/resume.py']
+    vicon = getattr(args, 'model_type', 'poseidon') == 'vicon'
+    files = [*(VICON_FORWARD_SOURCES if vicon else ('scOT/model.py',)), 'quantization/common.py']
+    if getattr(args, 'model_type', '') == 'mpp':
+        files = ['quantization/mpp.py', 'scripts/quantize_mpp.py', 'quantization/common.py']
+    files += (['BRECQ/quantizers.py', 'BRECQ/reconstruction.py', 'BRECQ/resume.py']
               if args.method == 'brecq' else ['PPQ/quantize.py', 'PPQ/loss.py', 'quantization/probabilistic.py'])
+    if args.method == 'brecq' and getattr(args, 'model_type', 'poseidon') == 'poseidon':
+        files.append('BRECQ/poseidon.py')
     implementation = {name: file_sha256(root / name) for name in files}
     return {'implementation': implementation, 'method': args.method, 'settings': effective_settings(args),
             'model': model_digest or fingerprint(model.state_dict()), 'calibration': calibration_digest,
@@ -110,10 +117,13 @@ def save_checkpoint(value, path):
         flush()
 
 
-def forward_cache_identity(model_digest, method, device):
+def forward_cache_identity(model_digest, method, device, *, model_type='poseidon'):
     """Bind cached FP targets to the code/library/precision that produced them."""
     root = Path(__file__).resolve().parents[1]
-    files = ['scOT/model.py', 'SBPQ/poseidon/poseidon_utils.py' if method == 'sbpq' else 'quantization/common.py']
+    files = [*(VICON_FORWARD_SOURCES if model_type == 'vicon' else ('scOT/model.py',)),
+             'SBPQ/poseidon/poseidon_utils.py' if method == 'sbpq' else 'quantization/common.py']
+    if model_type == 'mpp':
+        files = ['quantization/mpp.py', 'scripts/quantize_mpp.py', 'quantization/common.py']
     return {'schema': 1, 'model': model_digest, 'method': method,
             'implementation': {name: file_sha256(root / name) for name in files},
             'torch_version': str(torch.__version__), 'device_type': torch.device(device).type,

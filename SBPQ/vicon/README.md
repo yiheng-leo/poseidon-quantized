@@ -21,6 +21,27 @@ python -u -m SBPQ.sbpq \
 `vicon.json` 已设置 `model_type=vicon`；也可以使用 `--model vicon` 显式选择。
 `--ckpt_path` / `--data_root` 是 `--model_path` / `--data_path` 的别名。
 
+## 量化对照方法
+
+通用入口支持 UniformQ、DynamicQ、StaticQ、PPQ（global、layerwise）、SAPQ
+（global、network、block、layerwise）、BRECQ、RepQ、PTQ4ViT、GPTQ 和 AWQ。
+例如，以下命令以默认校准顺序运行 4-bit GPTQ。
+
+```bash
+python -u -m quantization.quantize --model vicon --method gptq \
+  --model_path /path/to/model.pth --data_path /path/to/converted \
+  --config_override datasets.types.NS2D.folder=/path/to/NavierStokes-2D-conditoned \
+  --calibration_num 256 --batch_size 64 --random_calibration n \
+  --calibration_seed 42 --seed 42 --weight_bits 4 --activation_bits 32 --DEV cuda \
+  --save_path quantization_artifacts/VICON/gptq-w4-default
+```
+
+PPQ 与 SAPQ 的预算参数是 `--target_bits`。PPQ global 使用 `--avg_cap_bits`
+控制平均位宽上限，PPQ layerwise 通过 `--gamma` 调节位宽。RepQ 需要量化激活。
+有运行时输入变换的对照方法请使用完整的 `compressed_model.pt` 评估。
+
+## 数据位置与校准
+
 请将 `--data_path` 设为 **SafeSVD 对比实验实际使用的同一个目录**。
 如果 SafeSVD 使用整理后的 `data/VICON`，这里也使用该目录。
 目录默认包含 `2D_Train_Rand/`、`2D_Train_Turb/` 和 `NavierStokes-2D-conditoned/`；
@@ -61,9 +82,14 @@ NS2D 放在别处时可单独覆盖：
   默认 10 层模型共 12 个块、62 个候选 Linear；量化其 weight，bias/LayerNorm/位置嵌入保持原值。
 - 敏感度为各块输出梯度平方的均值，损失为有效 query 上的归一化 task MSE + 物理单位 Sobolev L1。
   Sobolev 沿用 SBPQ 的分阶权重与混合导数，每阶内平均；mask 排除无效通道、边界和元数据通道。
+  最高阶按 SafeSVD 的数据类别选择：NS2D 为 2，COMPRESSIBLE2D 和 EULER2D 为 1。
+  `--sobolev_order` 可以降低这些阶数的共同上限。
 - likelihood 对相同有效 query 的 FP 输出计算 MC log-mean-exp **平方误差之和**，
   保留原 SBPQ 的 Uniform 权重噪声、参数量加权 Beta 中心、步长参数化及 AdamW。
   演示对与 node-type 通道不进入 query 重建损失。
+- SBPQ* 使用 `--precision_objective mc_base_loss --mc_sobolev_weight 10`。
+  每次 MC 抽样用归一化真值计算有效 query 的 Base Loss，再加上权重为 10 的正阶轴向 Sobolev L1。
+  该项沿用 SafeSVD VICON 训练损失的有限差分和边界 mask。
 
 默认优化配方与 `configs/sbpq/default.json` 相同：初始/目标 8 bits、κ=150、Δbits=2、
 MC=10、eta=1e-6、lr=3.75e-5、800 个累计更新。尚未对 VICON 调参；target bits 是先验中心，

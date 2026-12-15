@@ -53,7 +53,13 @@ class DataSaverHook:
         self.stop_forward = stop_forward
 
         self.input_store = None
+        self.kwargs_store = {}
         self.output_store = None
+
+    def with_kwargs(self, module, input_batch, kwargs, output_batch):
+        if self.store_input:
+            self.kwargs_store = kwargs
+        return self(module, input_batch, output_batch)
 
     def __call__(self, module, input_batch, output_batch):
         if self.store_input:
@@ -67,6 +73,15 @@ class DataSaverHook:
 
         if self.stop_forward:
             raise StopForwardException
+
+
+def _set_block_quant_state(block, weight_quant, act_quant):
+    if hasattr(block, "set_quant_state"):
+        block.set_quant_state(weight_quant, act_quant)
+    else:
+        for module in block.modules():
+            if isinstance(module, QuantModule):
+                module.set_quant_state(weight_quant, act_quant)
 
 
 class PoseidonGetLayerInpOut:
@@ -97,7 +112,9 @@ class PoseidonGetLayerInpOut:
         self.model.set_quant_state(False, False)
 
         batch_on_device = move_to_device(model_input, self.device)
-        handle = self.layer.register_forward_hook(self.data_saver)
+        is_vicon = "min_ex" in model_input
+        handle = (self.layer.register_forward_hook(self.data_saver.with_kwargs, with_kwargs=True)
+                  if is_vicon else self.layer.register_forward_hook(self.data_saver))
 
         with torch.no_grad():
             try:
@@ -118,7 +135,7 @@ class PoseidonGetLayerInpOut:
         handle.remove()
 
         self.model.set_quant_state(False, False)
-        self.layer.set_quant_state(True, self.act_quant)
+        _set_block_quant_state(self.layer, True, self.act_quant)
         self.model.train()
 
         block_args = detach_to_cpu(self.data_saver.input_store)
@@ -283,20 +300,38 @@ def _brecq_calibration_batches(calibration, batch_size):
     if batch_size < 1:
         raise ValueError("BRECQ rec_batchsize must be positive")
     pending = []
+    min_ex = None
     for batch in calibration:
         if not isinstance(batch, dict):
             raise ValueError("BRECQ calibration requires dictionary batches with pixel_values")
+        if "state_labels" in batch:
+            if batch_size != 1 or len(batch["pixel_values"]) != 1:
+                raise ValueError("MPP uses one example per batch to preserve its field vocabulary and grid")
+            yield {key: batch[key] for key in ("pixel_values", "state_labels", "boundary_conditions")}
+            continue
         size = batch["pixel_values"].shape[0]
+        keys = ("pixel_values", "time")
+        if "min_ex" in batch:
+            if min_ex is not None and min_ex != batch["min_ex"]:
+                raise ValueError("VICON BRECQ requires a fixed number of demonstration pairs")
+            min_ex = batch["min_ex"]
+            keys = ("pixel_values", "labels", "channel_mask")
         # The model adapter only needs inputs/conditioning. Reconstruction
         # targets are captured FP block outputs, never supervised test labels.
         for index in range(size):
             pending.append({key: value[index] for key, value in batch.items()
-                            if key in ("pixel_values", "time") and torch.is_tensor(value)})
+                            if key in keys and torch.is_tensor(value)})
             if len(pending) == batch_size:
-                yield default_collate(pending)
+                payload = default_collate(pending)
+                if min_ex is not None:
+                    payload["min_ex"] = min_ex
+                yield payload
                 pending = []
     if pending:
-        yield default_collate(pending)
+        payload = default_collate(pending)
+        if min_ex is not None:
+            payload["min_ex"] = min_ex
+        yield payload
 
 
 def _reconstruct_brecq_block(qnn, block, calibration, iterations, batch_size, directory, device,
@@ -309,7 +344,7 @@ def _reconstruct_brecq_block(qnn, block, calibration, iterations, batch_size, di
     directory = Path(directory)
     with phase('optimizer_setup'):
         qnn.set_quant_state(False, False)
-        block.set_quant_state(True, False)
+        _set_block_quant_state(block, True, False)
         for module in block.modules():
             if isinstance(module, QuantModule):
                 module.weight_quantizer = AdaRoundQuantizer(
@@ -359,6 +394,8 @@ def _reconstruct_brecq_block(qnn, block, calibration, iterations, batch_size, di
                 if inputs is None or target is None:
                     raise ValueError('Calibration did not execute a BRECQ reconstruction block')
                 record = {'inputs': inputs, 'target': target}
+                if get_io.data_saver.kwargs_store:
+                    record['kwargs'] = detach_to_cpu(get_io.data_saver.kwargs_store)
                 digest = fingerprint(record)
                 if count <= len(entries):
                     if entries[count-1] != {'input': input_digest, 'payload': digest}:
@@ -371,6 +408,7 @@ def _reconstruct_brecq_block(qnn, block, calibration, iterations, batch_size, di
                 if count % 32 == 0:
                     atomic_json({'identity': cache_identity, 'entries': entries, 'complete': False}, manifest_path)
                 get_io.data_saver.input_store = None
+                get_io.data_saver.kwargs_store = {}
                 get_io.data_saver.output_store = None
         if not count or count < len(entries):
             raise ValueError('BRECQ calibration is empty or its batch count changed')
@@ -386,7 +424,8 @@ def _reconstruct_brecq_block(qnn, block, calibration, iterations, batch_size, di
             inputs = move_block_args_to_device(record['inputs'], device)
             target = record['target'].to(device)
             optimizer.zero_grad(set_to_none=True)
-            output = get_reconstruction_output(block(*inputs))
+            kwargs = move_to_device(record.get('kwargs', {}), device)
+            output = get_reconstruction_output(block(*inputs, **kwargs))
             loss = loss_function(output, target)
             loss.backward()
             optimizer.step()

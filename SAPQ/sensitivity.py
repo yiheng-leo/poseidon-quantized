@@ -11,6 +11,8 @@ from quantization.probabilistic import (
 def _structure_loss(pred, clean, mode, constants, dataset_name):
     if mode == "mse":
         return F.mse_loss(pred, clean)
+    if pred.ndim == 5 and dataset_name == "vicon":
+        pred, clean = pred.flatten(0, 1), clean.flatten(0, 1)
     if pred.ndim != 4:
         raise ValueError(f"{mode} sensitivity requires [B,C,H,W] predictions.")
     if mode == "divergence":

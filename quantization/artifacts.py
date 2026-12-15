@@ -62,13 +62,18 @@ def save_quantized_artifact(result: QuantizationResult, path, metadata, *, overw
     if model_file.exists() and not overwrite:
         raise FileExistsError(f"Artifact already exists: {model_file}; use a new --save_path or --overwrite.")
     is_vicon = result.metadata.get("model_family") == "vicon"
-    with progress(total=4 if is_vicon else 3, desc="Save quantization artifact", unit="file") as files:
+    export_state = False
+    if is_vicon:
+        from .layers import QuantizedLinear
+
+        export_state = not any(isinstance(layer, QuantizedLinear) for layer in result.model.modules())
+    with progress(total=4 if export_state else 3, desc="Save quantization artifact", unit="file") as files:
         files.set_postfix(file=model_file.name, refresh=False)
         result.model.eval().cpu()
         _atomic_save(result.model, model_file)
         files.update()
         state_export = {}
-        if is_vicon:
+        if export_state:
             # SafeSVD's evaluator consumes a state dict with explicit Q/K/V
             # projection names. It can load these full-rank quantized weights
             # without any rank topology or SBPQ-specific inference hooks.

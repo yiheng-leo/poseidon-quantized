@@ -8,7 +8,7 @@ from quantization.probabilistic import (
     _requires_input_grad,
 )
 
-_BLOCK_TYPES = {"ScOTLayer", "ConvNeXtBlock", "ResNetBlock"}
+_BLOCK_TYPES = {"ScOTLayer", "ConvNeXtBlock", "ResNetBlock", "HookableEncoderLayer"}
 
 
 def _block_units(model, layers):

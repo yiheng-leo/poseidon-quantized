@@ -165,6 +165,56 @@ def test_sbpq_resume_retains_exact_training_and_records_cost(tiny_scot_case, tmp
     assert len(cost['sessions']) == 2
 
 
+def test_sbpq_extends_from_completed_budget_into_new_directory(tiny_scot_case, tmp_path, monkeypatch):
+    from SBPQ.trainer import SBPQTrainer
+    from quantization.experiments import register_experiment
+
+    model, _, loader, metadata = tiny_scot_case
+    run_inputs = {'calibration_loader': loader, 'calibration_metadata': metadata}
+    source, _ = runner.run_quantization(arguments('sbpq', tmp_path / 'steps3'),
+                                        model=deepcopy(model), **run_inputs)
+    expected, _ = runner.run_quantization(arguments('sbpq', tmp_path / 'continuous', ('--total_steps', '5')),
+                                          model=deepcopy(model), **run_inputs)
+    before = {path.name: path.read_bytes() for path in source.iterdir()}
+    checkpoint = source / 'sbpq_checkpoint.pt'
+    destination = tmp_path / 'steps5'
+
+    def extension(path=destination, extra=()):
+        return runner.parse_args(['--resume', str(checkpoint), '--total_steps', '5',
+                                  '--save_path', str(path), *extra], default_method='sbpq', family='sbpq')[1]
+
+    for extra, error in [(('--batch_size', '2'), 'can only change total_steps'),
+                         (('--total_steps', '2'), 'must be greater than 3')]:
+        with pytest.raises(ValueError, match=error):
+            register_experiment(runner.validate_args(extension(extra=extra)))
+        assert not destination.exists()
+    with pytest.raises(ValueError, match='outside the source'):
+        register_experiment(runner.validate_args(extension(path=source / 'extension')))
+    with pytest.raises(ValueError, match='hyperparameters changed'):
+        register_experiment(runner.validate_args(extension(path=source)))
+
+    original_train_step = SBPQTrainer.train_step
+    updates = []
+
+    def train_step(self, *args, **kwargs):
+        updates.append(len(self.history))
+        return original_train_step(self, *args, **kwargs)
+
+    monkeypatch.setattr(SBPQTrainer, 'train_step', train_step)
+    result, _ = runner.run_quantization(extension(), model=deepcopy(model), **run_inputs)
+    assert result == destination
+    assert updates == [3, 4]
+    assert {path.name: path.read_bytes() for path in source.iterdir()} == before
+    manifest = json.loads((result / 'experiment.json').read_text())
+    original_manifest = json.loads(before['experiment.json'])
+    assert manifest['settings'] == {**original_manifest['settings'], 'total_steps': 5}
+    assert manifest['extended_from'] == {'checkpoint': str(checkpoint), 'total_steps': 3}
+    assert fingerprint(torch.load(result / 'quantization_state.pt', weights_only=True)) == fingerprint(
+        torch.load(expected / 'quantization_state.pt', weights_only=True))
+    with pytest.raises(FileExistsError, match='already exists'):
+        register_experiment(runner.validate_args(extension()))
+
+
 def test_stage_costs_are_exclusive_and_survive_restart(tmp_path):
     path = tmp_path / 'costs.json'
     tracker = CostTracker(path, 'cpu', interval=.005)

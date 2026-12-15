@@ -32,6 +32,7 @@ from torch.utils.checkpoint import checkpoint
 import torch.nn as nn
 
 from SBPQ.storage import DiskSequence
+from SBPQ.poseidon.sobolev import spatial_derivative
 import torch.nn.functional as F
 
 from SBPQ.noise import add_weight_quantization_noise
@@ -138,7 +139,9 @@ def run_poseidon_with_weight_noise(
     batch,
     step_sizes: Mapping[str, torch.Tensor],
     device: str | torch.device,
-) -> torch.Tensor:
+    *,
+    return_model_output: bool = False,
+):
     """
     Run one complete Poseidon forward pass with sampled weight noise.
 
@@ -182,15 +185,30 @@ def run_poseidon_with_weight_noise(
             labels=labels,
         )
 
-        prediction = outputs.output
-
     finally:
         # Hooks must always be removed. Otherwise, later forward passes
         # would continue injecting noise.
         for handle in handles:
             handle.remove()
 
-    return prediction
+    return outputs if return_model_output else outputs.output
+
+
+def spatial_sobolev_energy(residual, derivative_weights):
+    """Positive-order squared Sobolev discrepancy, one value per example."""
+    if residual.ndim != 4 or len(derivative_weights) >= min(residual.shape[-2:]):
+        raise ValueError("MC Sobolev requires [B, C, H, W] outputs larger than its derivative order")
+    values_per_example = residual[0].numel()
+    energy = residual.new_zeros(residual.shape[0])
+    for order, weight in enumerate(derivative_weights, start=1):
+        if not weight:
+            continue
+        order_energy = residual.new_zeros(residual.shape[0])
+        for x_order in range(order + 1):
+            derivative = spatial_derivative(residual, x_order, order - x_order)
+            order_energy = order_energy + derivative.square().flatten(1).mean(1)
+        energy = energy + order_energy * (weight * values_per_example / (order + 1))
+    return energy
 
 
 def compute_network_mc_likelihood_single_batch(
@@ -203,6 +221,8 @@ def compute_network_mc_likelihood_single_batch(
     eta: float = 1e-4,
     device: str | torch.device = "cuda",
     memory_efficient: bool = True,
+    sobolev_derivative_weights: Sequence[float] = (),
+    use_supervised_base_loss: bool = False,
 ) -> torch.Tensor:
     """
     Compute the network-wise Monte Carlo negative log likelihood for one
@@ -246,6 +266,15 @@ def compute_network_mc_likelihood_single_batch(
 
         device:
             Device used for the forward passes.
+
+        sobolev_derivative_weights:
+            Weights for positive derivative orders, starting at order one.
+            The corresponding energies enter each draw before log-mean-exp.
+
+        use_supervised_base_loss:
+            Use the model's supervised batch loss against labels in place of
+            output SSE. Add the batch mean of the FP-referenced Sobolev energy
+            before marginalizing the batch-level draws.
 
     Returns:
         Scalar Monte Carlo negative log-likelihood.
@@ -298,12 +327,14 @@ def compute_network_mc_likelihood_single_batch(
     values = tuple(step_sizes[name].to(device) for name in layer_names)
 
     def sample_score(*sample_steps):
-        noisy_output = run_poseidon_with_weight_noise(
+        output = run_poseidon_with_weight_noise(
             model=model,
             batch=batch,
             step_sizes=dict(zip(layer_names, sample_steps)),
             device=device,
+            return_model_output=use_supervised_base_loss,
         )
+        noisy_output = output.output if use_supervised_base_loss else output
 
         if noisy_output.shape != clean_output.shape:
             raise ValueError(
@@ -312,15 +343,19 @@ def compute_network_mc_likelihood_single_batch(
                 f"{tuple(clean_output.shape)}."
             )
 
-        reduce_dims = tuple(
-            range(1, noisy_output.ndim)
-        )
+        residual = noisy_output - clean_output
+        if use_supervised_base_loss:
+            energy = output.loss
+            if energy is None or energy.ndim != 0:
+                raise ValueError("MC Base Loss requires a scalar model loss on the calibration labels")
+            if sobolev_derivative_weights:
+                energy = energy + spatial_sobolev_energy(residual, sobolev_derivative_weights).mean()
+            return -energy / (2.0 * float(eta))
 
-        squared_error = (
-            noisy_output - clean_output
-        ).pow(2).sum(
-            dim=reduce_dims
-        )
+        reduce_dims = tuple(range(1, noisy_output.ndim))
+        squared_error = residual.pow(2).sum(dim=reduce_dims)
+        if sobolev_derivative_weights:
+            squared_error = squared_error + spatial_sobolev_energy(residual, sobolev_derivative_weights)
 
         score = (
             -squared_error
@@ -359,7 +394,9 @@ def compute_network_mc_likelihood_single_batch(
         )
     )
 
-    return -log_probability_per_sample.sum()
+    # Preserve the original batch-sum scale after marginalizing scalar draws.
+    batch_weight = clean_output.shape[0] if use_supervised_base_loss else 1
+    return -log_probability_per_sample.sum() * batch_weight
 
 
 def compute_network_mc_likelihood(
@@ -371,6 +408,8 @@ def compute_network_mc_likelihood(
     num_mc_samples: int = 10,
     eta: float = 1e-4,
     device: str | torch.device = "cuda",
+    sobolev_derivative_weights: Sequence[float] = (),
+    use_supervised_base_loss: bool = False,
 ) -> torch.Tensor:
     """
     Compute the average Monte Carlo likelihood over multiple fixed batches.
@@ -410,6 +449,8 @@ def compute_network_mc_likelihood(
             num_mc_samples=num_mc_samples,
             eta=eta,
             device=device,
+            sobolev_derivative_weights=sobolev_derivative_weights,
+            use_supervised_base_loss=use_supervised_base_loss,
         )
 
         batch_losses.append(
@@ -437,6 +478,8 @@ class PoseidonNetworkLikelihood(nn.Module):
         num_mc_samples: int = 10,
         eta: float = 1e-4,
         device: str | torch.device = "cuda",
+        sobolev_derivative_weights: Sequence[float] = (),
+        use_supervised_base_loss: bool = False,
     ) -> None:
         super().__init__()
 
@@ -480,6 +523,8 @@ class PoseidonNetworkLikelihood(nn.Module):
             eta
         )
 
+        self.sobolev_derivative_weights = tuple(sobolev_derivative_weights)
+        self.use_supervised_base_loss = use_supervised_base_loss
         self.device = torch.device(
             device
         )
@@ -501,6 +546,8 @@ class PoseidonNetworkLikelihood(nn.Module):
             num_mc_samples=self.num_mc_samples,
             eta=self.eta,
             device=self.device,
+            sobolev_derivative_weights=self.sobolev_derivative_weights,
+            use_supervised_base_loss=self.use_supervised_base_loss,
         )
 
     def all_batches(
@@ -518,4 +565,6 @@ class PoseidonNetworkLikelihood(nn.Module):
             num_mc_samples=self.num_mc_samples,
             eta=self.eta,
             device=self.device,
+            sobolev_derivative_weights=self.sobolev_derivative_weights,
+            use_supervised_base_loss=self.use_supervised_base_loss,
         )

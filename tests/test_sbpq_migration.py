@@ -5,7 +5,7 @@ import json
 
 import pytest
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import ConcatDataset, DataLoader
 
 from quantization.artifacts import load_quantized_artifact
 from quantization.runner import parse_args, validate_args, run_quantization
@@ -42,6 +42,94 @@ def test_defaults_config_and_generic_entry_agree():
 def test_invalid_sbpq_settings_rejected_before_loading(extra, tmp_path):
     with pytest.raises(ValueError):
         options(tmp_path, 1, extra)
+
+
+def test_fp_base_loss_scale_anchor_and_validation(tmp_path):
+    from SBPQ.poseidon.likelihood_scaling import (
+        NS_PWC_FP_BASE_LOSS, calibrate_fp_base_loss_scale,
+    )
+
+    scale_flags = ('--likelihood_scale', 'nspwc_fp_base_loss')
+    protocol = ('--traj_num', '16', '--final_time', '10', '--batch_size', '32')
+    with pytest.raises(ValueError, match='anchor calibration protocol'):
+        options(tmp_path, 1, scale_flags)
+    with pytest.raises(ValueError, match='requires Poseidon SBPQ with mc_fidelity'):
+        options(tmp_path, 1, (*protocol, *scale_flags, '--precision_objective', 'relative_base_loss'))
+    anchor = calibrate_fp_base_loss_scale([NS_PWC_FP_BASE_LOSS] * 33, [32] * 33, 'NS-PwC')
+    assert anchor['effective_likelihood_scale'] == pytest.approx(0.0625)
+    target = calibrate_fp_base_loss_scale([NS_PWC_FP_BASE_LOSS * 290] * 33, [32] * 33, 'synthetic')
+    assert target['effective_likelihood_scale'] == pytest.approx(0.0625 / 290)
+    with pytest.raises(ValueError, match='positive FP calibration base loss'):
+        calibrate_fp_base_loss_scale([0.] * 33, [32] * 33, 'synthetic')
+    with pytest.raises(ValueError, match='Invalid FP calibration batch base losses'):
+        calibrate_fp_base_loss_scale([float('nan')] * 33, [32] * 33, 'synthetic')
+
+
+def test_fp_base_loss_scale_keeps_mc_and_extends_checkpoint(tiny_scot_case, tmp_path, monkeypatch):
+    from SBPQ import quantize as adapter
+    from SBPQ.poseidon.likelihood import PoseidonNetworkLikelihood
+    from SBPQ.poseidon.likelihood_scaling import FP_BASE_LOSS_SCALE_FILE
+    from SBPQ.trainer import SBPQTrainer
+
+    model, dataset, _, metadata = tiny_scot_case
+    calibration = ConcatDataset([dataset] * (1056 // len(dataset)))
+    calibration.constants = dataset.constants
+    loader = DataLoader(calibration, batch_size=32, shuffle=False)
+    metadata = {**metadata, 'num_samples': len(calibration)}
+    calls = []
+    supervised = adapter.supervised_output
+
+    def track_fp(model, batch, device):
+        assert not torch.is_grad_enabled()
+        calls.append(len(batch['pixel_values']))
+        return supervised(model, batch, device)
+
+    train_step = SBPQTrainer.train_step
+
+    def check_mc(trainer, batch_index):
+        assert isinstance(trainer.likelihood, PoseidonNetworkLikelihood)
+        return train_step(trainer, batch_index)
+
+    monkeypatch.setattr(adapter, 'supervised_output', track_fp)
+    monkeypatch.setattr(SBPQTrainer, 'train_step', check_mc)
+    args = options(tmp_path / 'initial', 1, (
+        '--traj_num', '16', '--final_time', '10', '--batch_size', '32',
+        '--likelihood_scale', 'nspwc_fp_base_loss',
+    ))
+    first, saved = run_quantization(args, model=deepcopy(model), calibration_loader=loader,
+                                    calibration_metadata=metadata)
+    assert calls == [32] * 33
+    record = json.loads((first / FP_BASE_LOSS_SCALE_FILE).read_text())
+    assert saved['quantization']['likelihood'] == 'mc_log_mean_exp_output_sum_squared'
+    assert saved['quantization']['likelihood_scale_calibration'] == record
+    checkpoint = torch.load(first / 'sbpq_checkpoint.pt', weights_only=True)
+    assert checkpoint['training_signature']['likelihood_scale'] == record['effective_likelihood_scale']
+    step = checkpoint['history'][0]
+    assert step['total_loss'] == pytest.approx(
+        record['effective_likelihood_scale'] * step['likelihood_loss'] + step['beta_prior_loss'],
+    )
+
+    extra = ['--resume', str(first), '--total_steps', '2', '--save_path', str(tmp_path / 'extended')]
+    extended_args = parse_args(extra, default_method='sbpq', family='sbpq')[1]
+    extended, updated = run_quantization(extended_args, model=deepcopy(model), calibration_loader=loader,
+                                         calibration_metadata=metadata)
+    assert json.loads((extended / FP_BASE_LOSS_SCALE_FILE).read_text()) == record
+    assert updated['quantization']['completed_steps'] == 2
+    assert json.loads((first / 'history.json').read_text()) == checkpoint['history']
+
+
+def test_mc_sobolev_opt_in_is_exported_and_checkpointed(tiny_scot_case, tmp_path):
+    model, _, loader, metadata = tiny_scot_case
+    args = options(tmp_path / "sobolev", 1, ("--mc_sobolev_weight", "1", "--sobolev_order", "1"))
+    output, saved = run_quantization(args, model=deepcopy(model), calibration_loader=loader,
+                                     calibration_metadata=metadata)
+    details = saved["quantization"]
+    assert details["likelihood"] == "mc_log_mean_exp_output_and_spatial_derivative_sum_squared"
+    assert details["mc_sobolev"]["derivative_weights"] == [1.0]
+    checkpoint = torch.load(output / "sbpq_checkpoint.pt", weights_only=True)
+    assert checkpoint["training_signature"]["likelihood_options"] == {"sobolev_derivative_weights": (1.0,)}
+    with pytest.raises(ValueError, match="positively weighted spatial derivative"):
+        options(tmp_path / "invalid", 1, ("--mc_sobolev_weight", "1", "--sobolev_order", "0"))
 
 
 def test_disk_sequences_have_same_identity_as_lists_without_loading_all_items(tmp_path):

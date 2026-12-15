@@ -1,4 +1,4 @@
-"""Poseidon calibration and artifact export for GPTQ and AWQ.
+"""Sequential calibration and artifact export for GPTQ and AWQ.
 
 The sequential input capture follows SafeSVD's Poseidon collectors. Cache
 actual block arguments so attention masks, time conditioning and skip inputs
@@ -47,6 +47,12 @@ def _ordered_units(model, layers, batch, device):
 
         boundaries = {name: module for name, module in model.named_modules()
                       if isinstance(module, (ScOTLayer, ScOTPatchMerging, ScOTPatchUnmerging))}
+    elif hasattr(model, "quantization_blocks"):
+        boundaries = model.quantization_blocks()
+    elif isinstance(batch, dict) and "min_ex" in batch:
+        from SBPQ.vicon.blocks import build_block_mapping
+
+        boundaries = build_block_mapping(model)[0]
     unit_layers = {}
     for name in layers:
         owner = max((prefix for prefix in boundaries if name.startswith(prefix + ".")),
@@ -164,6 +170,9 @@ def _gptq_groups(layers):
         if prefix.endswith("attention.self") and role in {"query", "key", "value"}:
             group = tuple(f"{prefix}.{key}" for key in ("query", "key", "value")
                           if f"{prefix}.{key}" in layers)
+        elif prefix.endswith("self_attn") and role in {"q_proj", "k_proj", "v_proj"}:
+            group = tuple(f"{prefix}.{key}" for key in ("q_proj", "k_proj", "v_proj")
+                          if f"{prefix}.{key}" in layers)
         visited.update(group)
         yield group
 
@@ -186,7 +195,9 @@ def _awq_weights(unit, paths, layers, args, device):
     _replay(unit, paths, layers, stats, device)
     for name, layer in layers.items():
         rows, mean_abs = stats.pop(name).result()
-        clip = name.rsplit(".", 1)[-1] not in {"query", "key"}
+        clip = name.rsplit(".", 1)[-1] not in {"query", "key", "q_proj", "k_proj"}
+        if name.endswith(".input_head.projection"):
+            clip = False  # AViT fuses Q/K/V into this projection.
         weight, state = awq.quantize_weight(layer.weight, rows, mean_abs, args.weight_bits,
                                            args.ptq_group_size, clip=clip)
         yield name, weight, state
@@ -201,7 +212,7 @@ def quantize(model, calibration_loader, args, device, work_dir):
     with calibration_cache(calibration_loader, work_dir) as (calibration, directory):
         record_calibration(metadata, calibration)
         units = _ordered_units(model, layers, next(iter(calibration)), device)
-        for name, unit, unit_layers in progress(units, desc=f"{args.method.upper()} quantize Poseidon blocks"):
+        for name, unit, unit_layers in progress(units, desc=f"{args.method.upper()} quantize blocks"):
             with TemporaryDirectory(prefix="unit-", dir=directory) as inputs:
                 with phase("reconstruction_cache"):
                     paths = _cache_unit_inputs(model, name, unit, calibration, inputs, device)
@@ -217,7 +228,7 @@ def quantize(model, calibration_loader, args, device, work_dir):
                         state[layer_name] = move_to_device(record, "cpu")
     metadata.update(
         algorithm=("GPTQ static-group Hessian error compensation" if args.method == "gptq"
-                   else "AWQ activation-aware scaling and clipping (Poseidon Linear adaptation)"),
+                   else "AWQ activation-aware scaling and clipping for Linear weights"),
         avg_weight_bits=bit_sum / weight_count,
         bitwidth_rule="weight-count-weighted log2(FP output-channel percentile range / group step)",
         bitwidth_coordinates="activation_scaled" if args.method == "awq" else "original",

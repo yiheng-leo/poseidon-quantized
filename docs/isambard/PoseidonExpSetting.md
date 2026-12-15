@@ -1,6 +1,6 @@
 # Poseidon 实验设置 · Isambard
 
-2026-11-23。适用于 Isambard 上的 NS-PwC 实验。作业 ID、状态及结果路径见 [PoseidonExperiments.md](PoseidonExperiments.md)。
+2026-11-23。下文记录 Isambard 上的 NS-PwC 初轮实验。2026-11-24 启动的三个数据集、三种方法与三组 seed 配对的设置见 [3／4／8-bit 实验清单](PoseidonFormalMatrix.md)。作业 ID、状态及结果路径见 [PoseidonExperiments.md](PoseidonExperiments.md)。
 
 ## 服务器与公共配置
 

@@ -54,9 +54,44 @@ python -u -m SBPQ.sbpq --resume /path/to/actual-sbpq-experiment
 ```
 
 也可传实验目录中的主 checkpoint 文件。恢复继续使用原实验目录，不再次追加名字。
-为保证名称和训练定义一致，新实验 resume 时不允许更改训练超参数（包括 batch、epochs/total_steps 和迭代预算）；
-可以更改保存间隔与采样间隔，例如 `--save_every 1000 --profile_interval 0.2`。
-需要不同预算或其他训练配置时，作为新的实验启动。
+原目录恢复要求训练配置与 `experiment.json` 一致。可以更改保存间隔与采样间隔，例如
+`--save_every 1000 --profile_interval 0.2`。
+
+SBPQ 可以从达到原训练预算的 checkpoint 接跑，并把新实验写到指定的独立目录。
+除增大累计 `total_steps` 外，训练配置须与源实验一致。以下命令从第 200 步接跑，
+新增 200 次更新。新实验记录源 checkpoint，并复用其敏感度和范围缓存。
+
+```bash
+python -u -m SBPQ.sbpq --resume /path/to/steps200 --total_steps 400 --save_path /path/to/steps400
+```
+
+此后可用 `--resume /path/to/steps400` 恢复新实验。
+
+Poseidon SBPQ 可用 `--snapshot_bits 8,7,6,5,4,3 --snapshots_per_bit 3` 保存途中候选。
+每个 `[B−0.1,B]` 区间划分成指定数量的子区间，各记录一组逐通道步长。优先保存实际训练步，
+单步跨过整个子区间时在相邻步的对数步长之间插值。来源步数及未达到的区间记录在
+`bit-snapshots/manifest.json`。训练完成后执行
+`python -m SBPQ.bit_snapshots /path/to/run`，用原始 FP 模型和保存的步长导出
+`snapshot-models/` 下的独立模型。
+
+Poseidon SBPQ 的 `--early_stop` 将 `--total_steps` 作为上限。每个监测窗口覆盖三个
+完整校准循环。最近三个窗口的总训练目标中位数连续两次相对变化不超过 0.2%，
+且实际平均位宽在 `[target_bits−0.05, target_bits+0.05]` 内时提前停止。
+结束原因、实际步数、位宽是否达标和窗口统计记录在 `metadata.json` 的
+`quantization.early_stopping` 中。达到步数上限时也导出当前模型，并记录实际达标情况。
+
+`--precision_objective relative_base_loss` 在 Poseidon SBPQ 中用校准标签计算 ScOT
+的监督损失。FP 分母是完整校准集按样本数加权的 ScOT loss。前向使用与导出一致的硬舍入，
+步长反向使用直通估计。优化前，用初始步长逐批比较原 MC 保真项与新精度项的梯度范数，
+取比值中位数定标。此模式下 `--likelihood_scale` 表示原 MC 保真项的参考权重，
+定标系数和 FP 分母保存在 `sbpq_relative_base_loss_calibration.json`，恢复时复用。
+
+Poseidon SBPQ 可用 `--likelihood_scale nspwc_fp_base_loss` 自动定标原 MC likelihood 的权重。
+使用 `--traj_num 16 --random_calibration n --final_time 10 --time_back 0 --batch_size 32`。
+缓存 FP 输出时同时计算校准标签上的 ScOT loss，按样本数平均得到当前数据集的 FP loss。
+优化全程使用固定权重 `0.0625 × 0.0014613111235314245 / 当前数据集 FP loss`。
+分子来自同协议的 NS-PwC FP 模型。定标记录写入 `sbpq_likelihood_scale_calibration.json`
+和模型元数据，恢复时校验。请用独立的 `--save_path` 保存与手动权重的对照。
 
 - SBPQ：保留步长、AdamW、完成步数、随机数状态；校验 FP、校准、clean outputs、ranges、Beta 参数和层顺序。
 - PPQ：保留全部步长、当前 unit/epoch/batch、Adam、epoch 内未完成的 loss 累计量、history 和 RNG。

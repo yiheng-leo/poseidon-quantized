@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import torch
@@ -18,6 +19,7 @@ from quantization.progress import progress_write
 from .blocks import build_block_mapping
 from .model_utils import expose_attention, model_forward
 from .likelihood import ViconNetworkLikelihood
+from .physics import SOBOLEV_ORDERS
 from .sensitivity import compute_sensitivity
 from .sobolev import query_fields
 from .ranges import compute_weight_ranges
@@ -42,6 +44,9 @@ def quantize(model, calibration_loader, args, device, work_dir):
     if checkpoint.exists() and not args.resume and not args.overwrite:
         raise FileExistsError(f"SBPQ checkpoint exists: {checkpoint}; use --resume or a new save_path")
     blocks, layers, mapping, counts, channel_weights = build_block_mapping(model)
+    supervised = getattr(args, "precision_objective", "mc_fidelity") == "mc_base_loss"
+    mc_sobolev_weight = getattr(args, "mc_sobolev_weight", 0.0)
+    orders = {category: min(order, args.sobolev_order) for category, order in SOBOLEV_ORDERS.items()}
     progress_write(f"[INFO] VICON: {len(layers)} candidate Linear layers in {len(blocks)} blocks.")
     with phase("identity_verification"):
         implementation = implementation_identity(args)
@@ -62,6 +67,7 @@ def quantize(model, calibration_loader, args, device, work_dir):
     preparation_identity = {
         **identity, "calibration": snapshot.digest, "layer_to_block": mapping,
         "calibration_metadata": fingerprint(args._calibration_metadata),
+        "sobolev_orders": orders,
         "loss": {key: getattr(args, key) for key in ("percentile", "sobolev_order", "sobolev_order_weights",
                   "sobolev_norm", "sobolev_transpose", "task_loss_weight", "sobolev_loss_weight")},
     }
@@ -87,6 +93,11 @@ def quantize(model, calibration_loader, args, device, work_dir):
         beta_path = destination / "sbpq_beta_parameters.pt"
         save_beta_parameters(beta, beta_path, metadata={"model": "vicon", "identity": fingerprint(preparation_identity)})
     freeze_model_parameters(model)
+    likelihood_options = {"supervised_order": args.sobolev_order, "sobolev_weight": mc_sobolev_weight} if supervised else {}
+    if supervised and getattr(args, "sbpq_sobolev_reference", "label") == "fp":
+        likelihood_options["sobolev_reference"] = "fp"
+    if supervised and getattr(args, "sbpq_physical_relative", False):
+        likelihood_options["physical_relative"] = True
     with phase("optimizer_setup"):
         trainer = SBPQTrainer(
             model, batches, outputs, prepared["ranges"], mapping, beta_path,
@@ -95,7 +106,11 @@ def quantize(model, calibration_loader, args, device, work_dir):
             prior_scale=args.prior_scale, likelihood_scale=args.likelihood_scale,
             beta_boundary_epsilon=args.beta_epsilon, weight_decay=0.0, gradient_clip_norm=None,
             channel_weights=channel_weights, device=device, likelihood_factory=ViconNetworkLikelihood,
+            likelihood_options=likelihood_options,
         )
+    if os.environ.get("SBPQ_FP_PDE_SCALE") == "1":
+        from SBPQ.pde_scaling import apply_fp_pde_scaling
+        apply_fp_pde_scaling(trainer, batches, outputs, destination, "vicon")
     resume_metadata = {"protocol": "safe-svd-vicon-sbpq-v1", "preparation_identity": fingerprint(preparation_identity)}
     if args.resume:
         _, resume_path = resolve_resume(args.resume, "sbpq")
@@ -125,10 +140,19 @@ def quantize(model, calibration_loader, args, device, work_dir):
         "calibration_storage": "persistent_verified_disk", "sensitivity_batches": len(batches),
         "completed_steps": len(trainer.history), "optimization_unique_batches": min(len(trainer.history), len(batches)),
         "optimization_batch_schedule": "cyclic_category_source_order",
-        "likelihood": "masked_query_mc_log_mean_exp_output_sum_squared",
+        "likelihood": ("masked_query_mc_log_mean_exp_supervised_base_loss"
+                       if supervised else "masked_query_mc_log_mean_exp_output_sum_squared"),
+        "precision_objective": "mc_base_loss" if supervised else "mc_fidelity",
+        "mc_sobolev_weight": mc_sobolev_weight,
+        "mc_sobolev_reference": "normalized_calibration_labels" if supervised and mc_sobolev_weight else None,
         "prior": "parameter_weighted_centered_block_beta", "sobolev_order": args.sobolev_order,
+        "sobolev_orders": orders,
         "sobolev_units": "denormalized_physical_fields", "evaluated_test_data": False,
     }
     state = {"steps": steps, "ranges": prepared["ranges"], "sensitivity_raw": prepared["raw_sensitivity"],
              "layer_to_block": mapping, "history": list(trainer.history), "training_signature": trainer.training_signature}
+    if supervised and getattr(args, "sbpq_sobolev_reference", "label") == "fp":
+        details["mc_sobolev_reference"] = "clean_fp_predictions"
+    if supervised and getattr(args, "sbpq_physical_relative", False):
+        details["mc_sobolev_space"] = "valid_physical_channels_positive_derivatives_relative_to_labels"
     return QuantizationResult(model, details, state)

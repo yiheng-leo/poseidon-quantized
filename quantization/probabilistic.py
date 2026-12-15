@@ -141,6 +141,10 @@ def _inputs(batch):
     if isinstance(batch, (tuple, list)):
         return batch[0]
     if isinstance(batch, dict):
+        if "state_labels" in batch:
+            return {key: batch[key] for key in ("pixel_values", "state_labels", "boundary_conditions")}
+        if "min_ex" in batch:
+            return {key: batch[key] for key in ("pixel_values", "labels", "channel_mask", "min_ex")}
         return {key: batch[key] for key in ("pixel_values", "time", "pixel_mask")
                 if key in batch and batch[key] is not None}
     raise TypeError("Calibration batches must be tensors, ScOT dicts, or (input, target).")

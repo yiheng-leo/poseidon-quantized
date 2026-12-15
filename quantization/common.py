@@ -17,6 +17,8 @@ class QuantizationResult:
 
 def select_quantizable_layers(model: nn.Module) -> dict[str, nn.Linear]:
     """Match inspect_layers' Linear subset, excluding norm/time conditioning."""
+    if hasattr(model, "quantization_layers"):
+        return model.quantization_layers()
     return {
         name: module
         for name, module in model.named_modules()
@@ -55,6 +57,17 @@ def forward_model(model, batch, device):
     """
     if torch.is_tensor(batch):
         return output_tensor(model(batch.to(device)))
+    if "state_labels" in batch:
+        inputs = {key: move_to_device(batch[key], device)
+                  for key in ("pixel_values", "state_labels", "boundary_conditions")}
+        return output_tensor(model(**inputs))
+    if "min_ex" in batch:
+        from SBPQ.vicon.model_utils import model_forward
+        from SBPQ.vicon.sobolev import query_fields, valid_mask
+
+        batch = move_to_device(batch, device)
+        prediction = query_fields(model_forward(model, batch, device), batch)
+        return prediction * valid_mask(batch)
     kwargs = {
         key: move_to_device(batch[key], device)
         for key in ("pixel_values", "time")

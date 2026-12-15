@@ -67,13 +67,13 @@ def _reference_ranges(checkpoint, _checkpoint_files, names, percentile):
 
 
 @torch.no_grad()
-def average_fixed_grid_bits(metadata, model_path, checkpoint=None):
+def average_fixed_grid_bits(metadata, model_path, checkpoint=None, *, reference_model=None):
     """Compute parameter-weighted log2(R/S) using FP channel percentiles."""
     quantization = metadata["quantization"]
     method = quantization["method"]
     source = reference_checkpoint(metadata, checkpoint)
     state_path = weight_state_path(model_path)
-    if source is None or not state_path.is_file():
+    if (source is None and reference_model is None) or not state_path.is_file():
         return None
 
     # BRECQ also exports per-weight AdaRound tensors. Map the sidecar so that
@@ -85,7 +85,11 @@ def average_fixed_grid_bits(metadata, model_path, checkpoint=None):
     percentile = float(metadata.get("settings", {}).get("percentile", 1e-4))
     if not 0 < percentile < 0.5:
         raise ValueError(f"Invalid weight range percentile: {percentile}")
-    if method == "repq":
+    if reference_model is not None:
+        ranges = {name: _reference_range(reference_model.get_submodule(name).weight, percentile,
+                                         state[name].get("input_ratio") if method == "repq" else None)
+                  for name in names}
+    elif method == "repq":
         from quantization.runner import _load_model
 
         # RepQ applies the input affine before weight QDQ. Measure R in the

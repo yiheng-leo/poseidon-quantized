@@ -62,7 +62,8 @@ def quantize(model, calibration_loader, args, device, work_dir):
             with phase('fp_output_cache'):
                 calibration = PersistentCalibration(
                     calibration_loader, work_dir / 'ppq-calibration',
-                    forward_cache_identity(model_digest, args.method, device), transform=_inputs,
+                    forward_cache_identity(model_digest, args.method, device,
+                                           model_type=getattr(args, 'model_type', 'poseidon')), transform=_inputs,
                     build_record=lambda batch: {'clean': forward_model(model, batch, device).detach().cpu()},
                 )
             identity = training_identity(model, calibration.digest, args, layers=layers, device=device, model_digest=model_digest)

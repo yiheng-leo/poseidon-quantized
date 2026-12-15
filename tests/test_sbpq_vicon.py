@@ -17,7 +17,17 @@ from SBPQ.vicon.data_utils import build_calibration_loader, load_config
 from SBPQ.vicon.model_utils import load_model, model_forward
 from SBPQ.vicon.models import ICON_CROPPED
 from SBPQ.vicon.likelihood import ViconNetworkLikelihood
-from SBPQ.vicon.sobolev import query_fields, sensitivity_loss
+from SBPQ.vicon.sobolev import query_fields, sensitivity_loss, supervised_energy, valid_mask
+
+
+@pytest.mark.parametrize("category, sobolev", [("NS2D", 5.0), ("COMPRESSIBLE2D", 3.0), ("EULER2D", 3.0)])
+def test_supervised_energy_uses_dataset_specific_orders(category, sobolev):
+    labels = torch.zeros(1, 1, 2, 4, 4)
+    prediction = torch.tensor([0., 1., 4., 9.]).expand(1, 1, 1, 4, 4).clone().requires_grad_()
+    batch = {"category": category, "labels": labels, "min_ex": 0, "channel_mask": torch.ones(1, 1, 2, 1, 1)}
+    energy = supervised_energy(prediction, batch, valid_mask(batch), maximum_order=2, sobolev_weight=10)
+    assert energy.item() == pytest.approx(24.5 + 10 * sobolev)
+    assert torch.isfinite(torch.autograd.grad(energy, prediction)[0]).all()
 
 
 @pytest.fixture
@@ -148,7 +158,8 @@ def test_strict_checkpoint_attention_parity_and_query_masks(vicon_case):
         load_model(args, "cpu")
 
 
-def test_checkpointed_mc_matches_stacked_loss_and_gradients(vicon_case):
+@pytest.mark.parametrize("likelihood_options", [{}, {"supervised_order": 2, "sobolev_weight": 10.0}])
+def test_checkpointed_mc_matches_stacked_loss_and_gradients(vicon_case, likelihood_options):
     options, _, _ = vicon_case
     args = options()
     loader, _ = build_calibration_loader(args)
@@ -160,7 +171,9 @@ def test_checkpointed_mc_matches_stacked_loss_and_gradients(vicon_case):
         parameter.requires_grad_(False)
     with torch.no_grad():
         clean = query_fields(model_forward(model, batch, "cpu"), batch)
-    likelihood = ViconNetworkLikelihood(model, [batch], [clean], num_mc_samples=3, eta=1e-4, device="cpu")
+    likelihood = ViconNetworkLikelihood(
+        model, [batch], [clean], num_mc_samples=3, eta=1e-4, device="cpu", **likelihood_options,
+    )
     def evaluate(efficient):
         steps = {name: torch.full((layer.out_features,), 1e-3, requires_grad=True) for name, layer in layers.items()}
         torch.manual_seed(123)
@@ -259,11 +272,18 @@ def test_local_network_matches_recorded_safesvd_prediction(vicon_case):
             assert metrics[category][name] == pytest.approx(expected, rel=2e-5, abs=2e-6)
 
 
-def test_independent_local_evaluation_and_sampling_protocols(vicon_case, tmp_path, capsys):
+@pytest.mark.parametrize("objective, sobolev_weight", [("mc_fidelity", 0), ("mc_base_loss", 10)])
+def test_independent_local_evaluation_and_sampling_protocols(vicon_case, tmp_path, capsys, objective, sobolev_weight):
     options, _, _ = vicon_case
     from SBPQ.vicon.evaluation import batch_factory, main
-    args = options(tmp_path / "quantized", extra=("--total_steps", "1", "--mc_samples", "1"))
+    args = options(tmp_path / "quantized", extra=(
+        "--total_steps", "1", "--mc_samples", "1", "--precision_objective", objective,
+        "--mc_sobolev_weight", str(sobolev_weight),
+    ))
     directory, metadata = run_quantization(args)
+    assert metadata["quantization"]["precision_objective"] == objective
+    assert metadata["quantization"]["mc_sobolev_weight"] == sobolev_weight
+    assert metadata["quantization"]["sobolev_orders"] == {"NS2D": 2, "COMPRESSIBLE2D": 1, "EULER2D": 1}
     printed = next(line.split("Evaluate separately with: ", 1)[1]
                    for line in capsys.readouterr().out.splitlines() if line.startswith("Evaluate separately with: "))
     command = shlex.split(printed)

@@ -32,6 +32,7 @@ from torch.utils.checkpoint import checkpoint
 import torch.nn as nn
 
 from SBPQ.storage import DiskSequence
+from SBPQ.poseidon.sobolev import spatial_derivative
 import torch.nn.functional as F
 
 from SBPQ.noise import add_weight_quantization_noise
@@ -193,6 +194,23 @@ def run_poseidon_with_weight_noise(
     return prediction
 
 
+def spatial_sobolev_energy(residual, derivative_weights):
+    """Positive-order squared Sobolev discrepancy, one value per example."""
+    if residual.ndim != 4 or len(derivative_weights) >= min(residual.shape[-2:]):
+        raise ValueError("MC Sobolev requires [B, C, H, W] outputs larger than its derivative order")
+    values_per_example = residual[0].numel()
+    energy = residual.new_zeros(residual.shape[0])
+    for order, weight in enumerate(derivative_weights, start=1):
+        if not weight:
+            continue
+        order_energy = residual.new_zeros(residual.shape[0])
+        for x_order in range(order + 1):
+            derivative = spatial_derivative(residual, x_order, order - x_order)
+            order_energy = order_energy + derivative.square().flatten(1).mean(1)
+        energy = energy + order_energy * (weight * values_per_example / (order + 1))
+    return energy
+
+
 def compute_network_mc_likelihood_single_batch(
     model: nn.Module,
     step_sizes: Mapping[str, torch.Tensor],
@@ -203,6 +221,7 @@ def compute_network_mc_likelihood_single_batch(
     eta: float = 1e-4,
     device: str | torch.device = "cuda",
     memory_efficient: bool = True,
+    sobolev_derivative_weights: Sequence[float] = (),
 ) -> torch.Tensor:
     """
     Compute the network-wise Monte Carlo negative log likelihood for one
@@ -246,6 +265,10 @@ def compute_network_mc_likelihood_single_batch(
 
         device:
             Device used for the forward passes.
+
+        sobolev_derivative_weights:
+            Weights for positive derivative orders, starting at order one.
+            The corresponding energies enter each draw before log-mean-exp.
 
     Returns:
         Scalar Monte Carlo negative log-likelihood.
@@ -316,11 +339,10 @@ def compute_network_mc_likelihood_single_batch(
             range(1, noisy_output.ndim)
         )
 
-        squared_error = (
-            noisy_output - clean_output
-        ).pow(2).sum(
-            dim=reduce_dims
-        )
+        residual = noisy_output - clean_output
+        squared_error = residual.pow(2).sum(dim=reduce_dims)
+        if sobolev_derivative_weights:
+            squared_error = squared_error + spatial_sobolev_energy(residual, sobolev_derivative_weights)
 
         score = (
             -squared_error
@@ -371,6 +393,7 @@ def compute_network_mc_likelihood(
     num_mc_samples: int = 10,
     eta: float = 1e-4,
     device: str | torch.device = "cuda",
+    sobolev_derivative_weights: Sequence[float] = (),
 ) -> torch.Tensor:
     """
     Compute the average Monte Carlo likelihood over multiple fixed batches.
@@ -410,6 +433,7 @@ def compute_network_mc_likelihood(
             num_mc_samples=num_mc_samples,
             eta=eta,
             device=device,
+            sobolev_derivative_weights=sobolev_derivative_weights,
         )
 
         batch_losses.append(
@@ -437,6 +461,7 @@ class PoseidonNetworkLikelihood(nn.Module):
         num_mc_samples: int = 10,
         eta: float = 1e-4,
         device: str | torch.device = "cuda",
+        sobolev_derivative_weights: Sequence[float] = (),
     ) -> None:
         super().__init__()
 
@@ -480,6 +505,7 @@ class PoseidonNetworkLikelihood(nn.Module):
             eta
         )
 
+        self.sobolev_derivative_weights = tuple(sobolev_derivative_weights)
         self.device = torch.device(
             device
         )
@@ -501,6 +527,7 @@ class PoseidonNetworkLikelihood(nn.Module):
             num_mc_samples=self.num_mc_samples,
             eta=self.eta,
             device=self.device,
+            sobolev_derivative_weights=self.sobolev_derivative_weights,
         )
 
     def all_batches(
@@ -518,4 +545,5 @@ class PoseidonNetworkLikelihood(nn.Module):
             num_mc_samples=self.num_mc_samples,
             eta=self.eta,
             device=self.device,
+            sobolev_derivative_weights=self.sobolev_derivative_weights,
         )

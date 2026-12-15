@@ -17,16 +17,22 @@ import torch.nn.functional as F
 
 from quantization.cache import PersistentCalibration
 from quantization.costs import phase
-from quantization.checkpoints import resolve_resume, forward_cache_identity
+from quantization.checkpoints import atomic_json, resolve_resume, forward_cache_identity
 from quantization.common import QuantizationResult, select_quantizable_layers
-from quantization.progress import progress, progress_write
+from quantization.progress import progress_write
+from SBPQ.bit_snapshots import BitSnapshots, materialize_weights
+from SBPQ.early_stopping import optimize_with_early_stopping
 from SBPQ.poseidon.beta_parameter_builder import (
     build_poseidon_beta_parameters, save_poseidon_beta_parameters,
 )
 from SBPQ.poseidon.blocks import build_poseidon_block_mapping, compute_block_parameter_counts
 from SBPQ.poseidon.evaluation import build_channel_parameter_weights
+from SBPQ.poseidon.likelihood_scaling import (
+    FP_BASE_LOSS_SCALE_FILE, NS_PWC_FP_BASE_LOSS_MODE, calibrate_fp_base_loss_scale,
+)
 from SBPQ.poseidon.poseidon_utils import poseidon_forward
 from SBPQ.poseidon.ranges import compute_weight_ranges_poseidon
+from SBPQ.poseidon.relative_base_loss import RelativePoseidonBaseLoss, calibrate_precision_scale, supervised_output
 from SBPQ.poseidon.sensitivity import compute_poseidon_block_sensitivity
 from SBPQ.poseidon.sobolev import compute_poseidon_sobolev_loss, get_order_weights
 from SBPQ.resume import atomic_save, fingerprint, resolve_checkpoint
@@ -43,7 +49,8 @@ def validate_settings(args):
         raise ValueError("SBPQ init_bits must be inside minimum_bits..maximum_bits")
     if not args.minimum_bits < args.target_bits < args.maximum_bits:
         raise ValueError("SBPQ target_bits must lie strictly inside the bit bounds")
-    if args.beta_kappa <= 0 or args.delta_bits < 0 or args.likelihood_scale < 0:
+    if (args.beta_kappa <= 0 or args.delta_bits < 0
+            or (args.likelihood_scale != NS_PWC_FP_BASE_LOSS_MODE and args.likelihood_scale < 0)):
         raise ValueError("SBPQ requires positive beta_kappa and nonnegative delta_bits/likelihood_scale")
     if not 0 < args.beta_epsilon < 0.5 or args.beta_relative_epsilon <= 0:
         raise ValueError("Invalid SBPQ Beta epsilon")
@@ -67,6 +74,12 @@ def validate_settings(args):
     if any(value < 0 for value in resolved):
         raise ValueError('Sobolev weights must be nonnegative')
     args.sobolev_order_weights = weights
+    mc_weight = getattr(args, "mc_sobolev_weight", 0.0)
+    if not math.isfinite(mc_weight) or mc_weight < 0:
+        raise ValueError("--mc_sobolev_weight must be finite and nonnegative")
+    if mc_weight and (not any(resolved[1:])
+                      or getattr(args, "precision_objective", "mc_fidelity") != "mc_fidelity"):
+        raise ValueError("MC Sobolev requires a positively weighted spatial derivative and mc_fidelity")
 
 
 def sensitivity_loss(args, dataset):
@@ -114,7 +127,13 @@ def prepare(model, batches, dataset, args, device, directory):
         same_inputs = all(legacy.get(key) == value for key, value in identity.items() if key != 'implementation')
         same_kernels = all(legacy.get('implementation', {}).get(name) == digest
                            for name, digest in identity['implementation'].items() if name != 'SBPQ/quantize.py')
-        known_legacy_adapter = legacy.get('implementation', {}).get('SBPQ/quantize.py') == 'b17e63acc535078537100973dfbe837d1423878ba8986e9948a68e07f52c5be7'
+        known_legacy_adapter = legacy.get('implementation', {}).get('SBPQ/quantize.py') in {
+            'b17e63acc535078537100973dfbe837d1423878ba8986e9948a68e07f52c5be7',
+            'a557fb9e5114d9a57bc4b2f54c8def9f4c95e2de3f8baff1e6642fe0a71de418',
+            '5d9bf4f36d67dd6e821bd8dd13b8ee1f996e485c5bf375819ecf2ce4378be2b8',
+            'f5d8b708deaa7c8b95ac89f31407e74969a59ccd08400d384535bf04f18eb75a',
+            'e3e1e253dd3d29d065cc01242eca489ae571f986f61a3de6313f32aa0d83bc36',
+        }
         if args.resume and same_inputs and same_kernels and known_legacy_adapter:
             # The optimizer signature below also verifies ranges, Beta parameters,
             # clean outputs, layer order and all numerical training settings.
@@ -169,31 +188,73 @@ def quantize(model, calibration_loader, args, device, work_dir):
     if checkpoint.exists() and not args.resume and not args.overwrite:
         raise FileExistsError(f'SBPQ checkpoint already exists: {checkpoint}; use --resume or a new save_path')
     work_dir = Path(work_dir)
+    relative_precision = getattr(args, 'precision_objective', 'mc_fidelity') == 'relative_base_loss'
+    anchor_mc_scale = args.likelihood_scale == NS_PWC_FP_BASE_LOSS_MODE
+    needs_fp_loss = relative_precision or anchor_mc_scale
     with phase('identity_verification'):
         model_digest = fingerprint(model.state_dict())
     def clean_record(batch):
         with torch.no_grad():
+            if needs_fp_loss:
+                output = supervised_output(model, batch, device)
+                return {'clean': output.output.detach().cpu(), 'fp_base_loss': output.loss.detach().cpu()}
             return {'clean': poseidon_forward(model, batch, device).detach().cpu()}
+    cache_identity = forward_cache_identity(model_digest, 'sbpq', device)
+    if needs_fp_loss:
+        cache_identity['fp_base_loss'] = True
     with phase('fp_output_cache'):
         snapshot = PersistentCalibration(calibration_loader, work_dir / 'sbpq-calibration',
-                                         forward_cache_identity(model_digest, 'sbpq', device), build_record=clean_record)
+                                         cache_identity, build_record=clean_record)
     batches = DiskSequence(snapshot.paths, key='batch')
     batches.batch_sizes = snapshot.batch_sizes
+    outputs = DiskSequence(snapshot.paths, key='clean')
+    fp_losses = DiskSequence(snapshot.paths, key='fp_base_loss') if needs_fp_loss else None
+    likelihood_scale = args.likelihood_scale
+    likelihood_scale_calibration = None
+    if anchor_mc_scale:
+        with phase('precision_calibration'):
+            likelihood_scale_calibration = calibrate_fp_base_loss_scale(
+                fp_losses, snapshot.batch_sizes, args.dataset,
+            )
+            scale_path = destination / FP_BASE_LOSS_SCALE_FILE
+            if args.resume and scale_path.is_file():
+                if json.loads(scale_path.read_text()) != likelihood_scale_calibration:
+                    raise ValueError('Resume MC likelihood scale calibration differs from the saved record')
+            else:
+                atomic_json(likelihood_scale_calibration, scale_path)
+            likelihood_scale = likelihood_scale_calibration['effective_likelihood_scale']
+        progress_write('SBPQ MC likelihood scale calibration: '
+                       + json.dumps(likelihood_scale_calibration, allow_nan=False))
     with phase('preparation'):
         layers, mapping, prepared, beta_path = prepare(
             model, batches, calibration_loader.dataset, args, device, destination,
         )
     freeze_model_parameters(model)
-    outputs = DiskSequence(snapshot.paths, key='clean')
+    precision_targets = fp_losses if relative_precision else outputs
+    mc_weight = getattr(args, 'mc_sobolev_weight', 0.0)
+    derivative_weights = ()
+    if mc_weight:
+        order_weights = get_order_weights(args.sobolev_order, args.sobolev_order_weights)
+        derivative_weights = tuple(mc_weight * weight for weight in order_weights[1:])
     with phase('optimizer_setup'):
         trainer = SBPQTrainer(
-            model, batches, outputs, prepared['ranges'], mapping, beta_path,
+            model, batches, precision_targets, prepared['ranges'], mapping, beta_path,
             initial_bits=args.init_bits, minimum_bits=args.minimum_bits, maximum_bits=args.maximum_bits,
             learning_rate=args.learning_rate, num_mc_samples=args.mc_samples, eta=args.eta,
-            prior_scale=args.prior_scale, likelihood_scale=args.likelihood_scale,
+            prior_scale=args.prior_scale, likelihood_scale=likelihood_scale,
             beta_boundary_epsilon=args.beta_epsilon, weight_decay=0.0, gradient_clip_norm=None,
             channel_weights=build_channel_parameter_weights(model, list(layers)), device=device,
+            likelihood_factory=RelativePoseidonBaseLoss if relative_precision else None,
+            likelihood_options={'sobolev_derivative_weights': derivative_weights} if mc_weight else None,
         )
+    if likelihood_scale_calibration is not None:
+        trainer.training_signature['fp_base_loss_likelihood_scale'] = fingerprint(likelihood_scale_calibration)
+    precision_calibration = None
+    if relative_precision:
+        with phase('precision_calibration'):
+            precision_calibration = calibrate_precision_scale(
+                trainer, outputs, destination / 'sbpq_relative_base_loss_calibration.json', resume=args.resume)
+        progress_write('SBPQ relative base-loss calibration: ' + json.dumps(precision_calibration, allow_nan=False))
     resume_metadata = {'protocol': 'ritchie-complete-trajectory-v1',
                        'preparation_identity': fingerprint(prepared['identity'])}
     if args.resume:
@@ -204,19 +265,33 @@ def quantize(model, calibration_loader, args, device, work_dir):
         progress_write(f'[INFO] {len(batches)} calibration batches are available; {args.total_steps} updates '
                        'use a prefix of them. Sensitivity uses the full selection. Increase --total_steps '
                        'for one or more complete optimization passes.')
+    bit_snapshots = None
+    if getattr(args, 'snapshot_bits', None):
+        targets = [int(value) for value in args.snapshot_bits.split(',')]
+        bit_snapshots = BitSnapshots(destination / 'bit-snapshots', targets, args.snapshots_per_bit,
+                                     len(trainer.history))
+    optimize_options = {
+        'checkpoint_path': checkpoint, 'save_every': args.save_every,
+        'checkpoint_metadata': {**resume_metadata, 'target_total_steps': args.total_steps},
+        'snapshot_observer': bit_snapshots,
+    }
+    early_stopping = None
     with phase('optimization'):
-        trainer.optimize(args.total_steps, checkpoint_path=checkpoint, save_every=args.save_every,
-                         checkpoint_metadata={**resume_metadata, 'target_total_steps': args.total_steps})
+        if getattr(args, 'early_stop', False):
+            early_stopping = optimize_with_early_stopping(trainer, args.total_steps, args.target_bits,
+                                                          **optimize_options)
+        else:
+            trainer.optimize(args.total_steps, **optimize_options)
+    if bit_snapshots is not None:
+        bit_snapshots.write_manifest()
     trainer.save(destination / 'sbpq_trainer_state.pt', metadata=resume_metadata)
     (destination / 'history.json').write_text(json.dumps(trainer.history, indent=2) + '\n')
     steps = {name: value.detach().cpu().clone() for name, value in trainer.get_step_sizes().items()}
     average = trainer.calculate_average_bitwidth(parameter_weighted=True)
     # Round once at export, matching the original evaluation hook; no clipping
     # or integer bit rounding is introduced. Inference needs no hooks/MC loops.
-    with phase('materialization'), torch.no_grad():
-        for name, layer in progress(layers.items(), desc='SBPQ materialize weights', unit='layer'):
-            step = steps[name].to(device=layer.weight.device, dtype=layer.weight.dtype).reshape(-1, 1).clamp_min(1e-12)
-            layer.weight.copy_(torch.round(layer.weight / step) * step)
+    with phase('materialization'):
+        materialize_weights(layers, steps)
     details = {
         'method': 'sbpq', 'representation': 'materialized_float_fake_quantized_weights',
         'weight_only': True, 'activation_bits': 32, 'packed_integer_weights': False,
@@ -233,6 +308,22 @@ def quantize(model, calibration_loader, args, device, work_dir):
         'weight_range': 'empirical_percentile', 'percentile': args.percentile,
         'sobolev_order': args.sobolev_order, 'evaluated_test_data': False,
     }
+    if bit_snapshots is not None:
+        details['bit_snapshot_manifest'] = 'bit-snapshots/manifest.json'
+    if early_stopping is not None:
+        details['early_stopping'] = early_stopping
+    if mc_weight:
+        details['likelihood'] = 'mc_log_mean_exp_output_and_spatial_derivative_sum_squared'
+        details['mc_sobolev'] = {
+            'weight': mc_weight, 'derivative_weights': list(derivative_weights),
+            'coordinates': 'normalized_outputs', 'difference': 'forward_unit_grid',
+            'reduction': 'per_example_mean_by_derivative_then_scaled_to_output_sum',
+        }
+    if precision_calibration is not None:
+        details['likelihood'] = 'relative_calibration_base_loss'
+        details['precision_calibration'] = precision_calibration
+    if likelihood_scale_calibration is not None:
+        details['likelihood_scale_calibration'] = likelihood_scale_calibration
     state = {'steps': steps, 'ranges': prepared['ranges'], 'sensitivity_raw': prepared['raw_sensitivity'],
              'history': list(trainer.history), 'training_signature': trainer.training_signature}
     return QuantizationResult(model, details, state)

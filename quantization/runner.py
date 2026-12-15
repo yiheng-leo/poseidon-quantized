@@ -16,6 +16,11 @@ import subprocess
 import tempfile
 import time
 
+from SBPQ.poseidon.likelihood_scaling import (
+    FP_BASE_LOSS_SCALE_FILE, NS_PWC_FP_BASE_LOSS_MODE,
+    parse_likelihood_scale, validate_fp_base_loss_scaling,
+)
+
 
 METHODS = (
     "fp", "uniform", "dynamic", "static", "sbpq", "ppq", "ppq-layerwise",
@@ -116,7 +121,13 @@ def build_parser(default_method=None, defaults=None, *, family=None):
                         help="Keep this run's temporary calibration/reconstruction caches.")
     parser.add_argument("--total_steps", "--total-steps", type=int, default=800,
                         help="SBPQ cumulative optimizer steps, including restored progress.")
-    parser.add_argument("--resume", help="SBPQ/PPQ/BRECQ checkpoint file or experiment directory.")
+    parser.add_argument("--early_stop", action="store_true",
+                        help="Stop Poseidon SBPQ when the training objective stabilizes and mean bits hit the target band.")
+    parser.add_argument("--snapshot_bits", help="Poseidon SBPQ comma-separated average-bit snapshot targets.")
+    parser.add_argument("--snapshots_per_bit", type=int, default=3,
+                        help="Number of equally sized snapshot slots in each [target - 0.1, target] interval.")
+    parser.add_argument("--resume", help="SBPQ/PPQ/BRECQ checkpoint file or experiment directory. "
+                        "For SBPQ, specify a new --save_path and larger --total_steps to extend a run.")
     parser.add_argument("--save_every", "--save-every", type=int, default=100)
     parser.add_argument("--profile_interval", type=float, default=0.1, help="CPU process-tree sampling interval in seconds.")
     parser.add_argument("--beta_kappa", type=float, default=150.0)
@@ -125,7 +136,13 @@ def build_parser(default_method=None, defaults=None, *, family=None):
     parser.add_argument("--maximum_bits", type=float, default=16.0)
     parser.add_argument("--beta_epsilon", type=float, default=1e-6)
     parser.add_argument("--beta_relative_epsilon", type=float, default=1e-12)
-    parser.add_argument("--likelihood_scale", type=float, default=1.0)
+    parser.add_argument("--likelihood_scale", type=parse_likelihood_scale, default=1.0,
+                        help="Numeric weight, or nspwc_fp_base_loss to scale the Poseidon SBPQ "
+                             "MC likelihood against the NS-PwC FP calibration loss.")
+    parser.add_argument("--precision_objective", choices=("mc_fidelity", "relative_base_loss"), default="mc_fidelity",
+                        help="Poseidon SBPQ precision term. Relative base loss calibrates its scale against MC fidelity.")
+    parser.add_argument("--mc_sobolev_weight", type=float, default=argparse.SUPPRESS,
+                        help="Poseidon SBPQ weight for positive-order squared Sobolev MC energy.")
     parser.add_argument("--sobolev_order", type=int, default=2)
     parser.add_argument("--sobolev_order_weights", default="1",
                         help="SBPQ scalar broadcast or comma-separated weights for orders 0..k.")
@@ -139,6 +156,8 @@ def build_parser(default_method=None, defaults=None, *, family=None):
 
 
 def validate_args(args):
+    if getattr(args, "likelihood_scale", None) == NS_PWC_FP_BASE_LOSS_MODE:
+        validate_fp_base_loss_scaling(args)
     if getattr(args, "model_type", "poseidon") == "vicon":
         from SBPQ.vicon.config import validate_args as validate_vicon
         validate_vicon(args)
@@ -147,6 +166,21 @@ def validate_args(args):
         apply_defaults(args)
     if args.resume and args.method not in {"sbpq", "brecq", "ppq", "ppq-layerwise"}:
         raise ValueError("--resume supports SBPQ, PPQ and BRECQ")
+    if getattr(args, "early_stop", False) and (args.method != "sbpq" or args.model_type != "poseidon"):
+        raise ValueError("--early_stop requires Poseidon SBPQ")
+    if getattr(args, "precision_objective", "mc_fidelity") == "relative_base_loss":
+        if args.method != "sbpq" or args.model_type != "poseidon":
+            raise ValueError("relative_base_loss requires Poseidon SBPQ")
+        if args.likelihood_scale <= 0:
+            raise ValueError("relative_base_loss requires a positive reference likelihood_scale")
+    if getattr(args, "mc_sobolev_weight", 0):
+        if args.method != "sbpq" or args.model_type != "poseidon":
+            raise ValueError("--mc_sobolev_weight requires Poseidon SBPQ")
+    if getattr(args, "snapshot_bits", None) is not None:
+        if args.method != "sbpq" or args.model_type != "poseidon":
+            raise ValueError("--snapshot_bits requires Poseidon SBPQ")
+        from SBPQ.bit_snapshots import validate_snapshot_options
+        validate_snapshot_options(args)
     if args.save_every < 1 or args.profile_interval <= 0 or args.reconstruction_lr <= 0:
         raise ValueError("save_every, profile_interval and reconstruction_lr must be positive")
     if args.method == "sbpq":
@@ -285,13 +319,21 @@ def run_quantization(args, *, model=None, calibration_loader=None, calibration_m
         progress_write("Checking PyTorch optimizer runtime...")
         check_optimizer_runtime(device, "AdamW" if args.method == "sbpq" else "Adam")
     if args.method in RESUMABLE:
-        register_experiment(args)
+        experiment = register_experiment(args)
+        if args._sbpq_extension:
+            source = experiment['extended_from']
+            progress_write(f"Extending SBPQ from step {source['total_steps']}: {source['checkpoint']}")
+            args.resume = str(destination)
         if args.overwrite and not args.resume:
-            for name in ('work', 'checkpoints'):
+            directories = ('work', 'checkpoints')
+            if args.snapshot_bits:
+                directories += ('bit-snapshots', 'snapshot-models')
+            for name in directories:
                 shutil.rmtree(destination / name, ignore_errors=True)
             for name in ('metadata.json', 'compressed_model.pt', 'compressed_model.pth', 'quantization_state.pt',
                          'history.json', 'sbpq_checkpoint.pt', 'brecq_checkpoint.pt', 'ppq_checkpoint.pt',
-                         'sbpq_trainer_state.pt', 'sbpq_preparation.pt', 'sbpq_beta_parameters.pt'):
+                         'sbpq_trainer_state.pt', 'sbpq_preparation.pt', 'sbpq_beta_parameters.pt',
+                         FP_BASE_LOSS_SCALE_FILE):
                 (destination / name).unlink(missing_ok=True)
     destination.mkdir(parents=True, exist_ok=True)
     random.seed(args.seed)

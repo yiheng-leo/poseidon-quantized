@@ -156,3 +156,7 @@ sbpq_outputs/
 
 # Isambard-local MPP checkout. Its own repository manages MPP source and data.
 /multiple_physics_pretraining
+
+# Isambard's separate SafeSVD checkout and its extracted upstream Python package.
+/SafeSVD/
+/safe_svd/

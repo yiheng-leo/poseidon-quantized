@@ -7,10 +7,11 @@
 - [实验进度](PoseidonExperiments.md) 记录 Isambard 作业 ID、依赖、日志和产物路径。
 - [实验设置](PoseidonExpSetting.md) 记录训练配方、PPQ 目标位宽和统一评估协议。
 - [3／4／8-bit 实验清单](PoseidonFormalMatrix.md) 把原正式矩阵的配置映射到 Slurm 任务或复用模型，提交回执在 `logs/poseidon-isambard-3seed-v1-jobs.tsv`。
-- 当前 SBPQ* 补评估与 Poseidon／VICON 覆盖见[实验进度](PoseidonExperiments.md#当前进度2026-12-04-1440北京时间)。
+- Poseidon、VICON、MPP 的当前覆盖见[交接摘要](PoseidonExperiments.md#2026-12-15-交接摘要)。VICON / MPP 的 60 项调参、121 项机制对照和 6 项组合实验分别登记，读[方法与逐档结果](SBPQTransferTuning.md)可定位计划、作业和实际位宽。
 - 原版 SBPQ `7-7`、`42-42` 的有效参数、启动脚本和提交回执在 Isambard 的 `logs/poseidon-isambard-sbpq-3seed-budget-v1/`。其中 `plan.json` 含逐项参数、输出目录、参考模型、校准指纹及评估 profile，`jobs.tsv` 含 Slurm ID 和依赖。
 - 仓库根目录的 `PoseidonExperiments.md` 和 `PoseidonExpSetting.md` 记录 UCL 实验。Isambard 使用本目录的两份文档。
 - GitHub 的 `ritchie` 分支同步源码、脚本和文档。模型、数据、输出、Slurm 日志及 MPP 独立工作树保存在服务器本地。
+- 交接默认只读。已有结果可通过 `sacct`、计划、模型元数据和评估 JSON 复核。训练、提交或重跑作业须由用户明确要求。
 
 ## 核对作业
 

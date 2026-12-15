@@ -1,0 +1,771 @@
+{
+  "as_of_beijing": "2026-12-15T10:05:31+08:00",
+  "seed": 42,
+  "summary_job": "9407420",
+  "summary": "logs/sbpq-star-combined-gptq-budget-s42-20261215-v1/summary.json",
+  "scope": "Quantized weight effective bits. Error changes are signed percentages versus the common FP. Each PDE has equal weight in the geometric mean of error ratios.",
+  "metrics": {
+    "VICON": [
+      "base_loss",
+      "rel_sobolev"
+    ],
+    "MPP": [
+      "mse",
+      "rel_sobolev"
+    ]
+  },
+  "profiles": {
+    "VICON": {
+      "paper": "research_test",
+      "selection": "frozen-valid-384",
+      "validation_sample_sha256": "d741de029202e32239b9a6dfa7bb86b48b5f4a9ab185ba504c030f092671636f",
+      "sobolev_order": {
+        "NS2D": 2,
+        "COMPRESSIBLE2D": 1,
+        "EULER2D": 1
+      }
+    },
+    "MPP": {
+      "paper": "research_per_file/val/ongt",
+      "validation_sample_sha256": "d5f91ae1d32fc7541075e499ca65b3e99f3b0141f6ca495561491616759d8fe6",
+      "sobolev_order": {
+        "incompNS": 2,
+        "compNS": 1,
+        "swe": 1,
+        "diffre2d": 2
+      }
+    }
+  },
+  "fp": {
+    "VICON": {
+      "frozen-valid-384": {
+        "COMPRESSIBLE2D": {
+          "base_loss": 0.0004629381128324894,
+          "rel_sobolev": 0.07346479877289235
+        },
+        "EULER2D": {
+          "base_loss": 0.026000009384006262,
+          "rel_sobolev": 0.5500120368630305
+        },
+        "NS2D": {
+          "base_loss": 0.002361420076340437,
+          "rel_sobolev": 0.7649592842672627
+        }
+      },
+      "research_test": {
+        "COMPRESSIBLE2D": {
+          "base_loss": 0.0005154301893309734,
+          "rel_sobolev": 0.08191277147834503
+        },
+        "EULER2D": {
+          "base_loss": 0.021674553996750286,
+          "rel_sobolev": 0.6202995592650061
+        },
+        "NS2D": {
+          "base_loss": 0.0029496050672605635,
+          "rel_sobolev": 0.7798221877648571
+        }
+      }
+    },
+    "MPP": {
+      "research_per_file/val/ongt": {
+        "swe": {
+          "mse": 5.373925716867234e-06,
+          "rel_sobolev": 0.14906387449397454
+        },
+        "incompNS": {
+          "mse": 9.235403666707498e-06,
+          "rel_sobolev": 1.0782333397262907
+        },
+        "compNS": {
+          "mse": 0.019336969244286628,
+          "rel_sobolev": 0.2592353767464606
+        },
+        "diffre2d": {
+          "mse": 3.444717634470962e-07,
+          "rel_sobolev": 0.12763326697147884
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "model": "VICON",
+      "nominal_bits": 3,
+      "job": "9407413_3",
+      "actual_bits": 3.1705614848670844,
+      "gptq_bits": 3.170561469109132,
+      "previous_bits": 3.170561401499887,
+      "previous_variant": "group128-feedback-gptq-budget",
+      "previous_job": "9321400_17",
+      "result": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w3/s42/result.json",
+      "previous_result": "results/VICON/sbpq-star-mechanisms-20261213-v1/w3/s42/followup/group128-feedback-gptq-budget/result.json",
+      "evaluations": {
+        "frozen-valid-384": {
+          "gptq_source": "logs/sbpq-star-mechanisms-20261213-v1/references/vicon-gptq-3.json",
+          "current_source": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w3/s42/result.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "base_loss": 254.73187100189492,
+              "rel_sobolev": 99.70488695710014
+            },
+            "gptq": {
+              "base_loss": 94.2717749424928,
+              "rel_sobolev": 93.29784773937388
+            },
+            "previous_sbpq_star": {
+              "base_loss": 259.8298237940227,
+              "rel_sobolev": 93.33156719187359
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 487.0156671955499,
+                "rel_sobolev": 260.5162455587089
+              },
+              "EULER2D": {
+                "base_loss": 74.33909747173773,
+                "rel_sobolev": 21.524173730605533
+              },
+              "NS2D": {
+                "base_loss": 336.17035300548537,
+                "rel_sobolev": 81.793587971235
+              }
+            },
+            "gptq": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 221.57758787827498,
+                "rel_sobolev": 233.78779175191536
+              },
+              "EULER2D": {
+                "base_loss": 38.57714916710688,
+                "rel_sobolev": 18.369846465028992
+              },
+              "NS2D": {
+                "base_loss": 64.53251195842489,
+                "rel_sobolev": 82.79719305885884
+              }
+            },
+            "previous_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 475.07489098779257,
+                "rel_sobolev": 245.57007245298803
+              },
+              "EULER2D": {
+                "base_loss": 73.5468753735923,
+                "rel_sobolev": 20.805987364402935
+              },
+              "NS2D": {
+                "base_loss": 366.8208702195633,
+                "rel_sobolev": 73.09468432780936
+              }
+            }
+          }
+        },
+        "research_test": {
+          "gptq_source": "results/VICON/isambard-vicon-baselines-default-v1/gptq/w3a32-default/evaluation.json",
+          "current_source": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w3/s42/research-test.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "base_loss": 216.1402326893267,
+              "rel_sobolev": 96.68332226025083
+            },
+            "gptq": {
+              "base_loss": 85.59785088840948,
+              "rel_sobolev": 92.98974737644656
+            },
+            "previous_sbpq_star": {
+              "base_loss": 222.4472482012776,
+              "rel_sobolev": 89.87430943001635
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 423.9555371318515,
+                "rel_sobolev": 263.4575222208634
+              },
+              "EULER2D": {
+                "base_loss": 65.65731217960018,
+                "rel_sobolev": 20.160321730471754
+              },
+              "NS2D": {
+                "base_loss": 264.0275568517723,
+                "rel_sobolev": 74.21592956497025
+              }
+            },
+            "gptq": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 205.69450618431668,
+                "rel_sobolev": 244.77371146557886
+              },
+              "EULER2D": {
+                "base_loss": 35.97001085125919,
+                "rel_sobolev": 17.530503233770723
+              },
+              "NS2D": {
+                "base_loss": 53.81123635314302,
+                "rel_sobolev": 77.3854414652595
+              }
+            },
+            "previous_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 418.1133461870635,
+                "rel_sobolev": 247.186383613649
+              },
+              "EULER2D": {
+                "base_loss": 66.00565885020555,
+                "rel_sobolev": 19.00944744383848
+              },
+              "NS2D": {
+                "base_loss": 289.7878994311328,
+                "rel_sobolev": 65.67405387911242
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "model": "VICON",
+      "nominal_bits": 4,
+      "job": "9407413_4",
+      "actual_bits": 4.270097084929164,
+      "gptq_bits": 4.270097131491002,
+      "previous_bits": 4.270097135950943,
+      "previous_variant": "group128-feedback-gptq-budget",
+      "previous_job": "9321400_19",
+      "result": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w4/s42/result.json",
+      "previous_result": "results/VICON/sbpq-star-mechanisms-20261213-v1/w4/s42/followup/group128-feedback-gptq-budget/result.json",
+      "evaluations": {
+        "frozen-valid-384": {
+          "gptq_source": "logs/sbpq-star-mechanisms-20261213-v1/references/vicon-gptq-4.json",
+          "current_source": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w4/s42/result.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "base_loss": 98.25106507082025,
+              "rel_sobolev": 26.699862259769613
+            },
+            "gptq": {
+              "base_loss": 19.505346451759543,
+              "rel_sobolev": 32.575000458319
+            },
+            "previous_sbpq_star": {
+              "base_loss": 111.47817955432417,
+              "rel_sobolev": 37.21329680847995
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 93.19651811144847,
+                "rel_sobolev": 62.78013746695039
+              },
+              "EULER2D": {
+                "base_loss": 16.095677778266328,
+                "rel_sobolev": 4.204814528122802
+              },
+              "NS2D": {
+                "base_loss": 247.401141485564,
+                "rel_sobolev": 19.905535335905423
+              }
+            },
+            "gptq": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 39.903813834056656,
+                "rel_sobolev": 78.39806837721048
+              },
+              "EULER2D": {
+                "base_loss": 8.248721961715667,
+                "rel_sobolev": 4.258503166623484
+              },
+              "NS2D": {
+                "base_loss": 12.696304369989143,
+                "rel_sobolev": 25.28044250137269
+              }
+            },
+            "previous_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 123.9192659318772,
+                "rel_sobolev": 92.50038607599129
+              },
+              "EULER2D": {
+                "base_loss": 20.40717229165896,
+                "rel_sobolev": 6.014942816328905
+              },
+              "NS2D": {
+                "base_loss": 250.79457686885576,
+                "rel_sobolev": 26.587233687086087
+              }
+            }
+          }
+        },
+        "research_test": {
+          "gptq_source": "results/VICON/isambard-vicon-baselines-default-v1/gptq/w4a32-default/evaluation.json",
+          "current_source": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w4/s42/research-test.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "base_loss": 79.62616541527012,
+              "rel_sobolev": 25.654399431967235
+            },
+            "gptq": {
+              "base_loss": 15.084240282655337,
+              "rel_sobolev": 32.88279926494444
+            },
+            "previous_sbpq_star": {
+              "base_loss": 89.89601698918777,
+              "rel_sobolev": 36.54490717600913
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 76.17646143743167,
+                "rel_sobolev": 62.92696771794619
+              },
+              "EULER2D": {
+                "base_loss": 13.844934353558846,
+                "rel_sobolev": 3.902809254586792
+              },
+              "NS2D": {
+                "base_loss": 188.96630373455173,
+                "rel_sobolev": 17.196011488453934
+              }
+            },
+            "gptq": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 31.613124218396905,
+                "rel_sobolev": 82.88233795944184
+              },
+              "EULER2D": {
+                "base_loss": 7.106151277545525,
+                "rel_sobolev": 3.968646609870441
+              },
+              "NS2D": {
+                "base_loss": 8.126950074655092,
+                "rel_sobolev": 23.404827409588624
+              }
+            },
+            "previous_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 103.39354599122342,
+                "rel_sobolev": 95.80795903280288
+              },
+              "EULER2D": {
+                "base_loss": 17.216959245369434,
+                "rel_sobolev": 5.376180596365865
+              },
+              "NS2D": {
+                "base_loss": 187.2234853726033,
+                "rel_sobolev": 23.382545429554114
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "model": "VICON",
+      "nominal_bits": 8,
+      "job": "9407417_8",
+      "actual_bits": 8.357560000905595,
+      "gptq_bits": 8.357559963121792,
+      "previous_bits": 8.046144485473633,
+      "previous_variant": "teacher",
+      "previous_job": "9321094_48",
+      "result": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w8/s42/result.json",
+      "previous_result": "results/VICON/sbpq-star-mechanisms-20261213-v1/w8/s42/train/teacher/result.json",
+      "evaluations": {
+        "frozen-valid-384": {
+          "gptq_source": "logs/sbpq-star-mechanisms-20261213-v1/references/vicon-gptq-8.json",
+          "current_source": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w8/s42/result.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "base_loss": 44.723378237055655,
+              "rel_sobolev": 2.3353650975480145
+            },
+            "gptq": {
+              "base_loss": 0.04658969834665516,
+              "rel_sobolev": 0.1816386561809269
+            },
+            "previous_sbpq_star": {
+              "base_loss": 2.7460104649579042,
+              "rel_sobolev": 11.28013859735022
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 0.28818883605810086,
+                "rel_sobolev": 0.19360119591571578
+              },
+              "EULER2D": {
+                "base_loss": 0.06299499441162482,
+                "rel_sobolev": 0.005213114391011686
+              },
+              "NS2D": {
+                "base_loss": 202.05970151313983,
+                "rel_sobolev": 6.958327632289163
+              }
+            },
+            "gptq": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 0.08502456508170386,
+                "rel_sobolev": 0.43929218302882767
+              },
+              "EULER2D": {
+                "base_loss": 0.03053393688985384,
+                "rel_sobolev": -0.004519535766478455
+              },
+              "NS2D": {
+                "base_loss": 0.024221763238863048,
+                "rel_sobolev": 0.11067240120783417
+              }
+            },
+            "previous_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 6.310477326981068,
+                "rel_sobolev": 29.91200570850683
+              },
+              "EULER2D": {
+                "base_loss": 0.5684432742818268,
+                "rel_sobolev": 0.3205350713715527
+              },
+              "NS2D": {
+                "base_loss": 1.451181013391345,
+                "rel_sobolev": 5.733801265604188
+              }
+            }
+          }
+        },
+        "research_test": {
+          "gptq_source": "results/VICON/isambard-vicon-baselines-default-v1/gptq/w8a32-default/evaluation.json",
+          "current_source": "results/VICON/sbpq-star-combined-gptq-budget-s42-20261215-v1/w8/s42/research-test.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "base_loss": 33.56690421453481,
+              "rel_sobolev": 1.7663900260682874
+            },
+            "gptq": {
+              "base_loss": -2.6465401403420574,
+              "rel_sobolev": 0.01876901070150261
+            },
+            "previous_sbpq_star": {
+              "base_loss": -0.25354128440064905,
+              "rel_sobolev": 10.963815583282322
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": -4.193061429741718,
+                "rel_sobolev": -0.04255616443712418
+              },
+              "EULER2D": {
+                "base_loss": -0.3043494055120832,
+                "rel_sobolev": -0.007094361587522968
+              },
+              "NS2D": {
+                "base_loss": 149.47291727462346,
+                "rel_sobolev": 5.445676376733077
+              }
+            },
+            "gptq": {
+              "COMPRESSIBLE2D": {
+                "base_loss": -4.395409092554015,
+                "rel_sobolev": 0.2841591341488092
+              },
+              "EULER2D": {
+                "base_loss": -0.3283626457940447,
+                "rel_sobolev": -0.008916590853902395
+              },
+              "NS2D": {
+                "base_loss": -3.171360099228504,
+                "rel_sobolev": -0.21829880906595323
+              }
+            },
+            "previous_sbpq_star": {
+              "COMPRESSIBLE2D": {
+                "base_loss": 1.1677590748237154,
+                "rel_sobolev": 30.366623797013425
+              },
+              "EULER2D": {
+                "base_loss": 0.08966416243518793,
+                "rel_sobolev": 0.31906900282652195
+              },
+              "NS2D": {
+                "base_loss": -1.9920973329562441,
+                "rel_sobolev": 4.470634931242934
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "model": "MPP",
+      "nominal_bits": 3,
+      "job": "9407419_3",
+      "actual_bits": 3.264039248961616,
+      "gptq_bits": 3.2640392593348984,
+      "previous_bits": 3.264039310707657,
+      "previous_variant": "group128-feedback-gptq-budget",
+      "previous_job": "9321403_21",
+      "result": "results/MPP/sbpq-star-combined-gptq-budget-s42-20261215-v1/w3/s42/result.json",
+      "previous_result": "results/MPP/sbpq-star-mechanisms-20261213-v1/w3/s42/followup/group128-feedback-gptq-budget/result.json",
+      "evaluations": {
+        "research_per_file/val/ongt": {
+          "gptq_source": "results/MPP/isambard-seed42-348-v1/evaluation/safesvd-val-ongt-v1/summary.json",
+          "current_source": "results/MPP/sbpq-star-combined-gptq-budget-s42-20261215-v1/w3/s42/grid-profile-raw.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "mse": 35.2968386225377,
+              "rel_sobolev": 8.462760929619574
+            },
+            "gptq": {
+              "mse": 28.31258771250451,
+              "rel_sobolev": 7.792584182038609
+            },
+            "previous_sbpq_star": {
+              "mse": 58.63772377902352,
+              "rel_sobolev": 15.176393045935143
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "swe": {
+                "mse": 25.775508551218394,
+                "rel_sobolev": 8.036727309540082
+              },
+              "incompNS": {
+                "mse": 82.71718817136527,
+                "rel_sobolev": 16.85844109970609
+              },
+              "compNS": {
+                "mse": 22.60808466724955,
+                "rel_sobolev": 4.033654304488277
+              },
+              "diffre2d": {
+                "mse": 18.920301656007332,
+                "rel_sobolev": 5.37006761533847
+              }
+            },
+            "gptq": {
+              "swe": {
+                "mse": 36.64686701960493,
+                "rel_sobolev": 11.804906003420657
+              },
+              "incompNS": {
+                "mse": 15.185025596531364,
+                "rel_sobolev": 3.74729607135722
+              },
+              "compNS": {
+                "mse": 23.266961434985657,
+                "rel_sobolev": 5.0783750072558975
+              },
+              "diffre2d": {
+                "mse": 39.71230627700477,
+                "rel_sobolev": 10.765506874443398
+              }
+            },
+            "previous_sbpq_star": {
+              "swe": {
+                "mse": 46.94166477741311,
+                "rel_sobolev": 13.88526136602608
+              },
+              "incompNS": {
+                "mse": 136.95708102309584,
+                "rel_sobolev": 31.706884654651102
+              },
+              "compNS": {
+                "mse": 38.764091940259874,
+                "rel_sobolev": 8.139399039615691
+              },
+              "diffre2d": {
+                "mse": 31.079306124352858,
+                "rel_sobolev": 8.491057635395727
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "model": "MPP",
+      "nominal_bits": 4,
+      "job": "9407419_4",
+      "actual_bits": 4.363574926025069,
+      "gptq_bits": 4.363574922475739,
+      "previous_bits": 4.363574893321234,
+      "previous_variant": "group128-feedback-gptq-budget",
+      "previous_job": "9321403_23",
+      "result": "results/MPP/sbpq-star-combined-gptq-budget-s42-20261215-v1/w4/s42/result.json",
+      "previous_result": "results/MPP/sbpq-star-mechanisms-20261213-v1/w4/s42/followup/group128-feedback-gptq-budget/result.json",
+      "evaluations": {
+        "research_per_file/val/ongt": {
+          "gptq_source": "results/MPP/isambard-seed42-348-v1/evaluation/safesvd-val-ongt-v1/summary.json",
+          "current_source": "results/MPP/sbpq-star-combined-gptq-budget-s42-20261215-v1/w4/s42/grid-profile-raw.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "mse": 8.062053606778651,
+              "rel_sobolev": 2.0927085397666634
+            },
+            "gptq": {
+              "mse": 5.370647037135723,
+              "rel_sobolev": 1.738480611122828
+            },
+            "previous_sbpq_star": {
+              "mse": 13.88500954240046,
+              "rel_sobolev": 3.886626704922236
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "swe": {
+                "mse": 5.9832887955006075,
+                "rel_sobolev": 1.9376400332967725
+              },
+              "incompNS": {
+                "mse": 16.13443145935647,
+                "rel_sobolev": 4.251565371891486
+              },
+              "compNS": {
+                "mse": 5.477366873964784,
+                "rel_sobolev": 0.8897119210673932
+              },
+              "diffre2d": {
+                "mse": 5.035279767426415,
+                "rel_sobolev": 1.3245915747172043
+              }
+            },
+            "gptq": {
+              "swe": {
+                "mse": 6.920110296479343,
+                "rel_sobolev": 2.6889706452430495
+              },
+              "incompNS": {
+                "mse": 2.927280573766855,
+                "rel_sobolev": 0.6550893458890039
+              },
+              "compNS": {
+                "mse": 3.605249889324935,
+                "rel_sobolev": 1.0403185293222705
+              },
+              "diffre2d": {
+                "mse": 8.120221906388746,
+                "rel_sobolev": 2.585680589417194
+              }
+            },
+            "previous_sbpq_star": {
+              "swe": {
+                "mse": 10.444295093836352,
+                "rel_sobolev": 3.368391649685498
+              },
+              "incompNS": {
+                "mse": 30.365044066849876,
+                "rel_sobolev": 8.673243862630887
+              },
+              "compNS": {
+                "mse": 7.46057287044668,
+                "rel_sobolev": 1.7509304061497755
+              },
+              "diffre2d": {
+                "mse": 8.720803947313405,
+                "rel_sobolev": 1.90366394862167
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "model": "MPP",
+      "nominal_bits": 8,
+      "job": "9407419_8",
+      "actual_bits": 8.451037742665633,
+      "gptq_bits": 8.451037753637896,
+      "previous_bits": 7.989385604858398,
+      "previous_variant": "control",
+      "previous_job": "9321099_95",
+      "result": "results/MPP/sbpq-star-combined-gptq-budget-s42-20261215-v1/w8/s42/result.json",
+      "previous_result": "results/MPP/sbpq-star-mechanisms-20261213-v1/w8/s42/train/control/result.json",
+      "evaluations": {
+        "research_per_file/val/ongt": {
+          "gptq_source": "results/MPP/isambard-seed42-348-v1/evaluation/safesvd-val-ongt-v1/summary.json",
+          "current_source": "results/MPP/sbpq-star-combined-gptq-budget-s42-20261215-v1/w8/s42/grid-profile-raw.json",
+          "change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "mse": 0.11911404615916332,
+              "rel_sobolev": 0.05580248561287693
+            },
+            "gptq": {
+              "mse": 0.0490828081884942,
+              "rel_sobolev": 0.01030975217231056
+            },
+            "previous_sbpq_star": {
+              "mse": 0.17794935034749493,
+              "rel_sobolev": 0.14518787739086214
+            }
+          },
+          "pde_change_percent_vs_fp": {
+            "current_sbpq_star": {
+              "swe": {
+                "mse": 0.06493384679002734,
+                "rel_sobolev": 0.037995010340452495
+              },
+              "incompNS": {
+                "mse": 0.3137170262993427,
+                "rel_sobolev": 0.13517742118023257
+              },
+              "compNS": {
+                "mse": -0.023086600970378957,
+                "rel_sobolev": 0.011894915926702332
+              },
+              "diffre2d": {
+                "mse": 0.12119656163842585,
+                "rel_sobolev": 0.03818683521963351
+              }
+            },
+            "gptq": {
+              "swe": {
+                "mse": 0.051420588926487376,
+                "rel_sobolev": 0.017604554514139004
+              },
+              "incompNS": {
+                "mse": 0.03017347296130346,
+                "rel_sobolev": 0.007283966397997332
+              },
+              "compNS": {
+                "mse": 0.05143501004649664,
+                "rel_sobolev": 0.006134088581322139
+              },
+              "diffre2d": {
+                "mse": 0.06330501370879205,
+                "rel_sobolev": 0.010216798216666767
+              }
+            },
+            "previous_sbpq_star": {
+              "swe": {
+                "mse": 0.06889821175684041,
+                "rel_sobolev": 0.15696746647979598
+              },
+              "incompNS": {
+                "mse": 0.42820827043965615,
+                "rel_sobolev": 0.22972025989962397
+              },
+              "compNS": {
+                "mse": 0.13107749139749103,
+                "rel_sobolev": 0.01750530243913584
+              },
+              "diffre2d": {
+                "mse": 0.08403991067325034,
+                "rel_sobolev": 0.1766812464424783
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

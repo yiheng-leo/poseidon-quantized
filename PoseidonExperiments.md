@@ -1,5 +1,7 @@
 # Poseidon 实验操作与进度
 
+本文记录 UCL 实验。2026-12-15 的 Isambard 覆盖、VICON / MPP sweep 和正式结果见[项目交接摘要](docs/isambard/PoseidonExperiments.md#2026-12-15-交接摘要)。
+
 最近状态核查：2026-11-21 00:14（Asia/Shanghai；本次仅实查 dory 的 gamma1e-6 与 shark 的 gamma3e-7：进程、心跳、逐层进度、checkpoint 及最终产物；其余主机／任务未重新核查，见第 5.4、7 节）。
 
 实验设置更新：2026-11-19。完整配置及待实施的对齐、提速建议见 [PoseidonExpSetting.md](PoseidonExpSetting.md)；协议为 `sbpq-led-v2`。初始队列登记 63 项正式实验和 18 项 PPQ 扫描，11 月 20 日追加 NS-PwC 8-bit 的 `gamma=1e-6`、`3e-7`，共 83 项。**11 月 21 日 00:14 两项均仍运行：1e-6 完成 469/533 层（87.99%），3e-7 完成 372/533 层（69.79%），均未导出最终模型或最终实际位宽。** 其余任务沿用 11 月 20 日的核查记录（10 项完成、4 项旧任务中断、67 项未启动），本次未重新核验；详情见第 5.3、5.4、7 节。

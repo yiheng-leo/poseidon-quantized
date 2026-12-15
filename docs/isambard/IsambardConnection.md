@@ -25,6 +25,8 @@ git branch --show-current
 
 项目物理路径为 `/lus/lfs1aip2/projects/u6abp/ritchie_workspace/poseidon-quantized`，Git 分支为 `ritchie`。`hostname` 可能返回不同的 `login*` 名称。连接失败时先检查哪一跳失败，沿用已配置的 SSH 认证及主机指纹验证。
 
+也可从 Mac 运行 `ssh isambard`，进入后执行 `cd cjhome/poseidon-quantized`。SSH 证书过期时，已授权的 VS Code Remote Tunnels 可打开同一远端目录和集成终端。[打开 bwang-gh 项目隧道](https://vscode.dev/tunnel/bwang-gh/lus/lfs1aip2/projects/u6abp/ritchie_workspace/poseidon-quantized?vscode-lang=zh-cn)
+
 ## Agent 非交互连接
 
 通过两层 stdin 脚本指定 Bash，可避免 `canada` 的默认登录 shell 对引号和变量进行二次解析。

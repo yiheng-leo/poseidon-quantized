@@ -2,6 +2,8 @@
 
 2026-11-23。下文记录 Isambard 上的 NS-PwC 初轮实验。2026-11-24 启动的三个数据集、三种方法与三组 seed 配对的设置见 [3／4／8-bit 实验清单](PoseidonFormalMatrix.md)。作业 ID、状态及结果路径见 [PoseidonExperiments.md](PoseidonExperiments.md)。
 
+VICON 和 MPP 各自的 FP 基线、Sobolev 阶数、GT / FP 教师、校准样本、实际位宽及导出设置见[迁移 sweep 与组合实验](SBPQTransferTuning.md#三轮-sweep-的方法与对照)。
+
 ## 服务器与公共配置
 
 从本机 `ssh canada`，在 canada 上 `cd MyHome` 后执行 `ssh u6abp.aip2.isambard`，再进入 `cjhome/poseidon-quantized`。在项目根目录用 `sbatch launch_scripts/poseidon/<脚本>.sh` 提交。作业使用已有 conda `quant` 环境，申请 1 节点、1 GPU，输出保存在 `logs/`。

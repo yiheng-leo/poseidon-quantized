@@ -1,6 +1,19 @@
 # Poseidon 实验进度 · Isambard
 
-## 当前进度（2026-12-04 14:40，北京时间）
+## 2026-12-15 交接摘要
+
+| 实验线 | 已有结果 | 对账入口（Isambard 仓库相对路径） |
+| --- | --- | --- |
+| Poseidon 三 seed 正式矩阵 | NS-PwC、CE-RM、Wave-Gauss 的 AWQ、GPTQ、BRECQ、PPQ、SBPQ、SBPQ\* 各 27/27。SAFE-SVD 两种 selector 合计 54/54，论文取 `safe`。SBPQ\* 补评估 `9071005`、`9071006`、`9071007` 均成功退出 | 各数据集的 `results/<数据集>/result.json`、`logs/poseidon-isambard-sbpq-mc-base-loss-sobolev10-3seed-v1/plan.json` 和 `scripts/report_poseidon_latex.py` |
+| VICON 初始对比 | 14 个基线或变体 × 3 档，加上原始 SBPQ 和 SBPQ\* 各 3 档，共 48/48 | `results/VICON/isambard-vicon-baselines-default-v1/` 和 `logs/poseidon-isambard-vicon-sbpq-pair-default-v1/plan.json` |
+| MPP 初始对比 | AWQ、GPTQ、BRECQ、PPQ、原版 SBPQ 各 3 档，seed 42，共 15/15，与同一 FP 比较 | `results/MPP/isambard-seed42-348-v1/evaluation/safesvd-val-ongt-v1/summary.json` |
+| VICON / MPP 超参数 sweep | 59/60。VICON 29/30、MPP 30/30。VICON 原版 SBPQ 4-bit 的 init8、2000 步作业 `9304007_23` 超时，缺模型和评估 | `logs/sbpq-transfer-tune-20261213-v1/final-results.json` |
+| SBPQ\* 机制验证 | 121/121，包括 97 个首批对照和 24 个后续对照，覆盖训练、重舍入和逐层恢复 | `logs/sbpq-star-mechanisms-20261213-v1/summary.json` |
+| SBPQ\* 组合实验 | 6/6。两种模型各 3、4、8-bit，seed 42，实际位宽均在对应 GPTQ 的 0.0001 bit 内。汇总作业 `9407420` 成功 | `logs/sbpq-star-combined-gptq-budget-s42-20261215-v1/summary.json` |
+
+VICON 4-bit 的正式测试中，SBPQ\* 的相对 Sobolev 误差增幅为 25.65%，GPTQ 为 32.88%。六组的 Base Loss 均高于对应 GPTQ。MPP 三档的两项误差均低于上一轮 SBPQ\*，其中 3、4-bit 有同实际位宽的跨轮对照。逐档位宽、三方误差、旧 8-bit 预算差异和作业号见[组合实验结果](SBPQTransferTuning.md#组合实验结果)。
+
+## 2026-12-04 14:40 历史快照（北京时间）
 
 ### Poseidon SBPQ*（Base Loss + 10 × Sobolev）
 
